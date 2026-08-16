@@ -333,6 +333,44 @@ def validate_antenna_recipe(antenna):
     }
 
 
+def _mesh_history(mesh):
+    """Create explicit CST 2025 hexahedral mesh settings for one fidelity."""
+    near_wave = int(mesh["lines_per_wavelength"])
+    far_wave = max(4, int(round(near_wave * 0.67)))
+    near_box = int(mesh["minimum_step_number"])
+    far_box = max(3, int(round(near_box * 0.67)))
+    ratio = int(mesh["ratio_limit"])
+    return "\n".join(
+        [
+            "With Mesh",
+            ' .MeshType "PBA"',
+            ' .SetCreator "High Frequency"',
+            "End With",
+            "With MeshSettings",
+            ' .SetMeshType "Hex"',
+            ' .Set "Version", 1%',
+            ' .Set "StepsPerWaveNear", "{}"'.format(near_wave),
+            ' .Set "StepsPerWaveFar", "{}"'.format(far_wave),
+            ' .Set "WavelengthRefinementSameAsNear", "0"',
+            ' .Set "StepsPerBoxNear", "{}"'.format(near_box),
+            ' .Set "StepsPerBoxFar", "{}"'.format(far_box),
+            ' .Set "MaxStepNear", "0"',
+            ' .Set "MaxStepFar", "0"',
+            ' .Set "ModelBoxDescrNear", "maxedge"',
+            ' .Set "ModelBoxDescrFar", "maxedge"',
+            ' .Set "UseMaxStepAbsolute", "0"',
+            ' .Set "GeometryRefinementSameAsNear", "0"',
+            ' .Set "UseRatioLimitGeometry", "1"',
+            ' .Set "RatioLimitGeometry", "{}"'.format(ratio),
+            ' .Set "MinStepGeometryX", "0"',
+            ' .Set "MinStepGeometryY", "0"',
+            ' .Set "MinStepGeometryZ", "0"',
+            ' .Set "UseSameMinStepGeometryXYZ", "1"',
+            "End With",
+        ]
+    )
+
+
 def _build_project(project, job):
     antenna = job["antenna"]
     fixed = antenna["fixed"]
@@ -387,18 +425,7 @@ def _build_project(project, job):
 
     project.model3d.add_to_history(
         "Configure mesh",
-        "\n".join(
-            [
-                "With Mesh",
-                ' .MeshType "PBA"',
-                " .LinesPerWavelength {}".format(int(mesh["lines_per_wavelength"])),
-                " .MinimumStepNumber {}".format(int(mesh["minimum_step_number"])),
-                " .RatioLimit {}".format(int(mesh["ratio_limit"])),
-                " .UseRatioLimit True",
-                " .Automesh True",
-                "End With",
-            ]
-        ),
+        _mesh_history(mesh),
     )
     solver = "\n".join(
         [

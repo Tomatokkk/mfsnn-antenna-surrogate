@@ -18,8 +18,8 @@ from shared.config import (
     variable_names,
     workspace_layout,
 )
-from windows_cst_runner.controller import CampaignController
-from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _parse_touchstone
+from windows_cst_runner.controller import CampaignController, evaluate_fidelity_pair
+from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _mesh_history, _parse_touchstone
 
 
 class TestCampaign(unittest.TestCase):
@@ -141,7 +141,7 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
             loaded = load_config(target)
             self.assertEqual(variable_names(loaded), ["Rx", "Ry", "Gx", "Gy"])
             layout = workspace_layout(loaded)
-            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "packages", "training", "logs"):
+            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "packages", "training", "logs"):
                 self.assertTrue(layout[name].is_dir(), name)
             experiment = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(
@@ -237,6 +237,64 @@ class TestModelApprovalGate(unittest.TestCase):
             controller.require_model_approval()
             config["antenna"]["fixed"]["g"] = 0.35
             self.assertFalse(controller.approval_status()["approved"])
+
+
+class TestFidelityCalibration(unittest.TestCase):
+    def test_paired_curves_report_mesh_time_correlation_and_passivity(self):
+        frequencies = [2.0, 3.0, 4.0, 5.0]
+        lf = pd.DataFrame(
+            {
+                "frequency": frequencies,
+                "ReS11": [-0.8, -0.3, 0.2, 0.6],
+                "ImS11": [0.1, 0.4, 0.2, -0.2],
+            }
+        )
+        hf = pd.DataFrame(
+            {
+                "frequency": frequencies,
+                "ReS11": [-0.78, -0.28, 0.21, 0.58],
+                "ImS11": [0.11, 0.38, 0.19, -0.18],
+            }
+        )
+        report, paired = evaluate_fidelity_pair(
+            lf,
+            hf,
+            {"mesh_cells": 50000, "solver_seconds": 10},
+            {"mesh_cells": 150000, "solver_seconds": 18},
+            DEFAULT_CONFIG["calibration"],
+        )
+        self.assertTrue(report["passed"])
+        self.assertEqual(len(paired), 4)
+        self.assertAlmostEqual(report["metrics"]["mesh_ratio_hf_over_lf"], 3.0)
+        self.assertAlmostEqual(report["metrics"]["time_ratio_hf_over_lf"], 1.8)
+
+    def test_explicit_cst_mesh_settings_separate_lf_and_hf(self):
+        lf = _mesh_history(DEFAULT_CONFIG["fidelity"]["lf"])
+        hf = _mesh_history(DEFAULT_CONFIG["fidelity"]["hf"])
+        self.assertIn('With MeshSettings', lf)
+        self.assertIn('.Set "StepsPerWaveNear", "14"', lf)
+        self.assertIn('.Set "StepsPerBoxNear", "12"', lf)
+        self.assertIn('.Set "StepsPerWaveNear", "25"', hf)
+        self.assertIn('.Set "StepsPerBoxNear", "20"', hf)
+
+    def test_large_campaign_requires_current_calibration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "project": {"workspace": "runs/calibration_gate"},
+                        "sampling": {"lf_designs": 4, "hf_designs": 2, "test_designs": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            controller = CampaignController(load_config(path))
+            with self.assertRaisesRegex(RuntimeError, "保真度校准"):
+                controller.require_fidelity_calibration()
 
 
 class TestPaperInputShape(unittest.TestCase):

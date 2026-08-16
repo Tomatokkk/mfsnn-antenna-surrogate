@@ -173,10 +173,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "fidelity": {
         "lf": {
-            "lines_per_wavelength": 8,
-            "minimum_step_number": 8,
-            "ratio_limit": 20,
-            "steady_state_db": -25,
+            "lines_per_wavelength": 14,
+            "minimum_step_number": 12,
+            "ratio_limit": 15,
+            "steady_state_db": -30,
             "mesh_adaptation": False,
             "lossy_material": False,
         },
@@ -188,6 +188,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "mesh_adaptation": False,
             "lossy_material": True,
         },
+    },
+    "calibration": {
+        "require_before_large_batch": True,
+        "large_batch_threshold": 4,
+        "min_mesh_ratio": 2.0,
+        "min_time_ratio": 1.2,
+        "min_correlation": 0.80,
+        "max_lf_abs_s11": 1.06,
+        "max_hf_abs_s11": 1.02,
     },
     "transfer": {
         "mode": "none",
@@ -389,6 +398,7 @@ def workspace_layout(config: Mapping[str, Any]) -> Dict[str, Path]:
         "cst": root / "cst",
         "cst_jobs": root / "cst" / "jobs",
         "datasets": root / "data" / "datasets",
+        "calibration": root / "data" / "calibration",
         "packages": root / "data" / "packages",
         "training": root / "training" / "outputs",
         "logs": root / "logs",
@@ -499,5 +509,11 @@ def validate_config(config: Mapping[str, Any]) -> None:
     for key in ("lf_designs", "hf_designs", "test_designs"):
         if int(sampling[key]) < 1:
             raise ValueError(f"sampling.{key} must be positive")
+    calibration = config["calibration"]
+    if int(calibration["large_batch_threshold"]) < 1:
+        raise ValueError("calibration.large_batch_threshold must be positive")
+    for key in ("min_mesh_ratio", "min_time_ratio", "min_correlation"):
+        if float(calibration[key]) <= 0:
+            raise ValueError(f"calibration.{key} must be positive")
     if config["transfer"]["mode"] not in {"none", "shared_folder", "scp"}:
         raise ValueError("transfer.mode must be none, shared_folder, or scp")

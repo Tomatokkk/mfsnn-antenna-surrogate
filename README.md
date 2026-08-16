@@ -12,6 +12,7 @@
 - LHS 设计采样，论文变量范围 `Rx,Ry=5-15.5 mm`、`Gx,Gy=6-11 mm`。
 - CST 2025 自动创建椭圆辐射贴片、中心 CPW 馈线和两侧倒角地，配置材料、端口、边界、网格和时域求解器。
 - LF/HF 分级：不同网格密度、稳态阈值和材料损耗。
+- 一键保真度校准：对同一代表结构运行 LF/HF，自动检查网格比、耗时比、Re/Im 相关性和 S11 被动性；大批量运行前设置门禁。
 - 每个样本独立保存，支持断点续跑；导出 Touchstone 和标准 CSV。
 - 数据包带 SHA-256 校验，可复制到共享目录或通过 SCP 上传 Linux。
 - Linux/PyTorch MFSNN：LFNN -> 冻结 -> nonlinear HFNN1 + linear HFNN2 -> 求和输出 HF。
@@ -58,6 +59,9 @@ train.py                    原 FakeSimulator 最小示例
 │   ├── lf_dataset.csv
 │   ├── hf_dataset.csv
 │   └── test_dataset.csv
+├── data/calibration/
+│   ├── fidelity_calibration.json
+│   └── paired_s11.csv
 ├── data/packages/
 ├── training/outputs/
 └── logs/
@@ -83,15 +87,16 @@ python -m venv .venv
 
 界面建议操作顺序：
 
-1. 启动时读取 `configs/antenna1_smoke.json`；程序先校验实验配置与天线配方版本。
-2. 在“仿真任务”页点击工作目录右侧的“选择…”，指定 D 盘或其他数据盘目录。程序立即创建标准子目录。
-3. 点击“保存配置”；程序在工作目录的 `configs` 中保存可编辑实验配置和天线配方，程序自带模板保持只读。
+1. 首次启动时读取 `configs/antenna1_smoke.json`；程序先校验实验配置与天线配方版本。
+2. 仅在尚未配置工作目录时，程序会提示选择 D 盘或其他数据盘目录，并立即保存可编辑实验配置。以后启动会自动打开上次配置和工作目录；仍可用“打开配置”或“选择…”主动切换。
+3. 如修改参数，点击“保存配置”；程序自带模板保持只读。
 4. 在“论文参数”页勾选参与采样的参数并设置上下界，未勾选项作为固定值。
 5. 点击“环境检查”和“生成任务”。
 6. 点击“构建预览模型”；程序用代表值生成 `.cst` 并暂停批量流程。
 7. 在 CST 中检查几何、材料、端口和边界，确认无误后点击“确认模型正确”。
-8. 点击“开始/续跑仿真”。
-9. 在“数据预览”页检查 Re(S11) 和 Im(S11)，然后打包并传入 Linux。
+8. 点击“保真度校准”。默认实测参数为 LF `14/12/-30 dB`、HF `25/20/-40 dB`；报告通过后再扩大样本数。
+9. 点击“开始/续跑仿真”。当设计总数超过 4 时，当前配置没有通过校准会自动暂停启动。
+10. 在“数据预览”页检查 Re(S11) 和 Im(S11)，然后打包并传入 Linux。
 
 “打开配置”只能打开实验配置，例如工作目录中的 `configs/active_experiment.json`。`configs/antennas` 下的文件是结构配方，程序会拒绝把它当成实验配置打开，避免覆盖论文原始结构。
 
@@ -105,6 +110,7 @@ python windows_cli.py validate --config D:\MFSNN-Antenna\configs\active_experime
 python windows_cli.py prepare --config D:\MFSNN-Antenna\configs\active_experiment.json --fresh
 python windows_cli.py build   --config D:\MFSNN-Antenna\configs\active_experiment.json
 python windows_cli.py approve --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py calibrate --config D:\MFSNN-Antenna\configs\active_experiment.json
 python windows_cli.py run     --config D:\MFSNN-Antenna\configs\active_experiment.json
 python windows_cli.py package --config D:\MFSNN-Antenna\configs\active_experiment.json
 python windows_cli.py transfer --config D:\MFSNN-Antenna\configs\active_experiment.json
@@ -203,7 +209,7 @@ python linux_train.py predict \
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.1.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证。
+输出位于 `dist\MFSNN-CST-Desktop-v2.2.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证。
 
 ## 测试
 

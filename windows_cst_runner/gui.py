@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Union
@@ -29,8 +31,18 @@ class CSTCampaignApp(tk.Tk):
         self.title("MFSNN 天线 · CST 自动仿真控制台")
         self.geometry("1120x760")
         self.minsize(900, 650)
-        self.config_path = Path(config_path).resolve()
+        self.settings_path = Path(
+            os.environ.get("LOCALAPPDATA", str(Path.home()))
+        ) / "MFSNN-CST-Desktop" / "settings.json"
+        settings = self._read_settings()
+        remembered = Path(str(settings.get("last_config", ""))).expanduser()
+        remembered_valid = prompt_on_start and remembered.is_file()
+        self.config_path = (remembered if remembered_valid else Path(config_path)).resolve()
         self.config_data = load_config(self.config_path)
+        if not str(self.config_data["project"].get("workspace", "")).strip():
+            saved_workspace = str(settings.get("last_workspace", "")).strip()
+            if saved_workspace and Path(saved_workspace).is_absolute():
+                self.config_data["project"]["workspace"] = saved_workspace
         self.events: queue.Queue = queue.Queue()
         self.controller = None
         self.worker_thread = None
@@ -40,8 +52,9 @@ class CSTCampaignApp(tk.Tk):
         self._build_ui()
         self._load_into_form()
         self.after(100, self._poll_events)
-        if prompt_on_start:
+        if prompt_on_start and not remembered_valid:
             self.after(250, self._prompt_config_on_start)
+        if prompt_on_start:
             self.after(700, self._prompt_workspace_on_start)
 
     def _configure_style(self):
@@ -64,12 +77,15 @@ class CSTCampaignApp(tk.Tk):
         parameters = ttk.Frame(notebook, padding=12)
         simulation = ttk.Frame(notebook, padding=12)
         results = ttk.Frame(notebook, padding=12)
+        fidelity = ttk.Frame(notebook, padding=12)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
         notebook.add(results, text="3. 数据预览")
+        notebook.add(fidelity, text="4. 保真度设置")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
         self._build_results_tab(results)
+        self._build_fidelity_tab(fidelity)
 
     def _field(self, parent, row, label, key, width=16):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
@@ -100,7 +116,17 @@ class CSTCampaignApp(tk.Tk):
         canvas = tk.Canvas(host, highlightthickness=0)
         scrollbar = ttk.Scrollbar(host, orient="vertical", command=canvas.yview)
         table = ttk.Frame(canvas)
-        table.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
+        self._parameter_scroll_job = None
+
+        def update_scrollregion(_event=None):
+            if self._parameter_scroll_job is not None:
+                self.after_cancel(self._parameter_scroll_job)
+            self._parameter_scroll_job = self.after(
+                60,
+                lambda: canvas.configure(scrollregion=canvas.bbox("all"))
+            )
+
+        table.bind("<Configure>", update_scrollregion)
         canvas.create_window((0, 0), window=table, anchor="nw")
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
@@ -207,7 +233,8 @@ class CSTCampaignApp(tk.Tk):
         ttk.Button(actions, text="2. 生成任务", command=lambda: self._start("prepare")).pack(side="left", padx=4)
         ttk.Button(actions, text="3. 构建预览模型", command=lambda: self._start("build"), style="Accent.TButton").pack(side="left", padx=4)
         ttk.Button(actions, text="4. 确认模型正确", command=lambda: self._start("approve")).pack(side="left", padx=4)
-        ttk.Button(actions, text="5. 开始/续跑仿真", command=lambda: self._start("run"), style="Accent.TButton").pack(side="left", padx=4)
+        ttk.Button(actions, text="5. 保真度校准", command=lambda: self._start("calibrate"), style="Accent.TButton").pack(side="left", padx=4)
+        ttk.Button(actions, text="6. 开始/续跑仿真", command=lambda: self._start("run"), style="Accent.TButton").pack(side="left", padx=4)
         ttk.Button(actions, text="停止", command=self._stop).pack(side="left", padx=4)
         ttk.Button(actions, text="打包数据", command=lambda: self._start("package")).pack(side="right", padx=4)
         ttk.Button(actions, text="传入 Linux", command=lambda: self._start("transfer")).pack(side="right", padx=4)
@@ -237,6 +264,49 @@ class CSTCampaignApp(tk.Tk):
         self.plot_host = ttk.Frame(parent)
         self.plot_host.pack(fill="both", expand=True)
 
+    def _build_fidelity_tab(self, parent):
+        ttk.Label(
+            parent,
+            text="用同一个代表设计分别运行 LF 与 HF，检查网格规模、耗时、曲线相关性和 |S11|。",
+            foreground="#52606d",
+        ).pack(anchor="w", pady=(0, 12))
+        columns = ttk.Frame(parent)
+        columns.pack(fill="x")
+        for index, (key, title) in enumerate((("lf", "低保真 LF"), ("hf", "高保真 HF"))):
+            box = ttk.LabelFrame(columns, text=title, style="Section.TLabelframe", padding=12)
+            box.grid(row=0, column=index, sticky="nsew", padx=(0, 8) if index == 0 else (8, 0))
+            self._field(box, 0, "每波长网格步数", f"{key}_lines_per_wavelength")
+            self._field(box, 1, "几何细分步数", f"{key}_minimum_step_number")
+            self._field(box, 2, "网格尺寸比上限", f"{key}_ratio_limit")
+            self._field(box, 3, "稳态精度 (dB)", f"{key}_steady_state_db")
+            adaptation = tk.BooleanVar()
+            lossy = tk.BooleanVar()
+            self.variables[f"{key}_mesh_adaptation"] = adaptation
+            self.variables[f"{key}_lossy_material"] = lossy
+            ttk.Checkbutton(box, text="启用网格自适应", variable=adaptation).grid(
+                row=4, column=0, columnspan=2, sticky="w", pady=4
+            )
+            ttk.Checkbutton(box, text="启用有损材料", variable=lossy).grid(
+                row=5, column=0, columnspan=2, sticky="w", pady=4
+            )
+            box.columnconfigure(1, weight=1)
+            columns.columnconfigure(index, weight=1)
+        calibration = self.config_data["calibration"]
+        ttk.Label(
+            parent,
+            text=(
+                "当前通过条件：HF/LF 网格比 ≥ {mesh:g}，耗时比 ≥ {time:g}，"
+                "Re/Im 相关性均 ≥ {corr:g}。超过 {count} 个设计时，未通过校准将阻止批量启动。"
+            ).format(
+                mesh=float(calibration["min_mesh_ratio"]),
+                time=float(calibration["min_time_ratio"]),
+                corr=float(calibration["min_correlation"]),
+                count=int(calibration["large_batch_threshold"]),
+            ),
+            foreground="#1261a0",
+            wraplength=900,
+        ).pack(anchor="w", pady=(16, 0))
+
     def _load_into_form(self):
         c = self.config_data
         values = {
@@ -253,6 +323,12 @@ class CSTCampaignApp(tk.Tk):
             "scp_host": c["transfer"]["scp"]["host"],
             "scp_username": c["transfer"]["scp"]["username"],
         }
+        for fidelity in ("lf", "hf"):
+            mesh = c["fidelity"][fidelity]
+            for key in ("lines_per_wavelength", "minimum_step_number", "ratio_limit", "steady_state_db"):
+                values[f"{fidelity}_{key}"] = mesh[key]
+            self.variables[f"{fidelity}_mesh_adaptation"].set(bool(mesh.get("mesh_adaptation")))
+            self.variables[f"{fidelity}_lossy_material"].set(bool(mesh.get("lossy_material")))
         for key, value in values.items():
             self.variables[key].set(str(value))
 
@@ -293,11 +369,20 @@ class CSTCampaignApp(tk.Tk):
             c["transfer"]["shared_directory"] = self.variables["shared_directory"].get().strip()
             c["transfer"]["scp"]["host"] = self.variables["scp_host"].get().strip()
             c["transfer"]["scp"]["username"] = self.variables["scp_username"].get().strip()
+            for fidelity in ("lf", "hf"):
+                mesh = c["fidelity"][fidelity]
+                mesh["lines_per_wavelength"] = int(self.variables[f"{fidelity}_lines_per_wavelength"].get())
+                mesh["minimum_step_number"] = int(self.variables[f"{fidelity}_minimum_step_number"].get())
+                mesh["ratio_limit"] = int(self.variables[f"{fidelity}_ratio_limit"].get())
+                mesh["steady_state_db"] = float(self.variables[f"{fidelity}_steady_state_db"].get())
+                mesh["mesh_adaptation"] = bool(self.variables[f"{fidelity}_mesh_adaptation"].get())
+                mesh["lossy_material"] = bool(self.variables[f"{fidelity}_lossy_material"].get())
             target = save_workspace_bundle(c, workspace)
             self.config_path = target.resolve()
             self.config_data = load_config(self.config_path)
             self.variables["workspace"].set(str(workspace_path(self.config_data)))
             self.workspace_summary.configure(text=f"资源根目录：{workspace_path(self.config_data)}")
+            self._write_settings(self.config_path, workspace_path(self.config_data))
             self._append_log(f"工作目录配置已保存：{self.config_path}")
             return True
         except Exception as error:
@@ -317,6 +402,7 @@ class CSTCampaignApp(tk.Tk):
                 return
             self.config_path = Path(path)
             self.config_data = loaded
+            self._write_settings(self.config_path, loaded["project"].get("workspace", ""))
             for child in self.winfo_children():
                 child.destroy()
             self.variables = {}
@@ -346,14 +432,15 @@ class CSTCampaignApp(tk.Tk):
         layout = initialize_workspace(preview)
         self.workspace_summary.configure(text=f"已创建工作目录：{layout['root']}")
         self._append_log(f"工作目录已选择：{layout['root']}")
+        # Materialize the active config immediately so the next launch can
+        # restore this workspace even if the user closes before running a job.
+        self._save_form()
 
     def _prompt_workspace_on_start(self):
         current = self.variables.get("workspace")
         supplied = current.get().strip() if current else ""
         path = Path(supplied).expanduser() if supplied else None
         needs_selection = path is None or not path.is_absolute()
-        if not needs_selection and path.drive.upper() == "C:":
-            needs_selection = True
         if needs_selection:
             messagebox.showinfo(
                 "选择工作目录",
@@ -393,6 +480,8 @@ class CSTCampaignApp(tk.Tk):
                 result = self.controller.build_preview()
             elif operation == "approve":
                 result = str(self.controller.approve_preview())
+            elif operation == "calibrate":
+                result = self.controller.calibrate_fidelity()
             elif operation == "run":
                 self.controller.run(resume=True)
             elif operation == "package":
@@ -409,15 +498,18 @@ class CSTCampaignApp(tk.Tk):
             self.status_label.configure(text="正在停止…")
 
     def _poll_events(self):
+        logs = []
+        latest_progress = None
+        deadline = time.perf_counter() + 0.012
+        processed = 0
         try:
-            while True:
+            while processed < 100 and time.perf_counter() < deadline:
                 event = self.events.get_nowait()
+                processed += 1
                 if event[0] == "log":
-                    self._append_log(event[1])
+                    logs.append(str(event[1]))
                 elif event[0] == "progress":
-                    _, message, current, total = event
-                    self.progress.configure(maximum=total, value=current)
-                    self.status_label.configure(text=f"{message} · {current}/{total}")
+                    latest_progress = event
                 elif event[0] == "done":
                     operation = event[1]
                     result = event[2] if len(event) > 2 else None
@@ -439,6 +531,24 @@ class CSTCampaignApp(tk.Tk):
                     elif operation == "approve":
                         self.status_label.configure(text="模型已确认，可以开始批量仿真")
                         self._append_log(f"确认记录：{result}")
+                    elif operation == "calibrate" and result:
+                        metrics = result["metrics"]
+                        passed = bool(result.get("passed"))
+                        failed = [name for name, ok in result.get("checks", {}).items() if not ok]
+                        failed_text = "" if not failed else "\n未通过项：" + ", ".join(failed)
+                        self.status_label.configure(text="保真度校准通过" if passed else "保真度校准未通过")
+                        messagebox.showinfo(
+                            "保真度校准结果",
+                            ("通过" if passed else "未通过")
+                            + "\n\nHF/LF 网格比：{:.2f}\nHF/LF 耗时比：{:.2f}\n"
+                              "Re 相关性：{:.3f}\nIm 相关性：{:.3f}{}\n\n报告已保存到工作目录 data/calibration。".format(
+                                metrics.get("mesh_ratio_hf_over_lf") or 0.0,
+                                metrics.get("time_ratio_hf_over_lf") or 0.0,
+                                metrics.get("correlation_real") or 0.0,
+                                metrics.get("correlation_imag") or 0.0,
+                                failed_text,
+                            ),
+                        )
                     else:
                         self.status_label.configure(text=f"完成：{operation}")
                         self._append_log("操作完成。")
@@ -448,13 +558,43 @@ class CSTCampaignApp(tk.Tk):
                     messagebox.showerror("操作失败", event[1].splitlines()[-1])
         except queue.Empty:
             pass
-        self.after(100, self._poll_events)
+        if logs:
+            self._append_log("\n".join(logs))
+        if latest_progress:
+            _, message, current, total = latest_progress
+            self.progress.configure(maximum=total, value=current)
+            self.status_label.configure(text=f"{message} · {current}/{total}")
+        self.after(60 if not self.events.empty() else 180, self._poll_events)
 
     def _append_log(self, message):
         self.log_text.configure(state="normal")
         self.log_text.insert("end", str(message) + "\n")
+        line_count = int(self.log_text.index("end-1c").split(".")[0])
+        if line_count > 5000:
+            self.log_text.delete("1.0", f"{line_count - 4500}.0")
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
+
+    def _read_settings(self):
+        try:
+            with self.settings_path.open("r", encoding="utf-8") as handle:
+                value = json.load(handle)
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_settings(self, config_path, workspace):
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "schema_version": 1,
+                "last_config": str(Path(config_path).resolve()),
+                "last_workspace": str(workspace),
+            }
+            with self.settings_path.open("w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, ensure_ascii=False)
+        except OSError as error:
+            self._append_log(f"无法记住启动设置：{error}")
 
     def _show_simulation_result(self):
         try:

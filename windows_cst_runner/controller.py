@@ -24,6 +24,92 @@ ProgressCallback = Callable[[str, int, int], None]
 LogCallback = Callable[[str], None]
 
 
+def evaluate_fidelity_pair(
+    lf_frame: pd.DataFrame,
+    hf_frame: pd.DataFrame,
+    lf_status: Mapping,
+    hf_status: Mapping,
+    thresholds: Mapping,
+) -> tuple[Dict[str, object], pd.DataFrame]:
+    """Compare paired LF/HF curves and return a machine-readable gate report."""
+    required = {"frequency", "ReS11", "ImS11"}
+    for label, frame in (("LF", lf_frame), ("HF", hf_frame)):
+        missing = required.difference(frame.columns)
+        if missing:
+            raise ValueError(f"{label} calibration data is missing columns: {sorted(missing)}")
+    paired = pd.merge(
+        lf_frame[["frequency", "ReS11", "ImS11"]],
+        hf_frame[["frequency", "ReS11", "ImS11"]],
+        on="frequency",
+        how="inner",
+        suffixes=("_lf", "_hf"),
+    ).sort_values("frequency")
+    if len(paired) < 3:
+        raise ValueError("LF/HF calibration curves have fewer than 3 matching frequency points")
+    paired["AbsS11_lf"] = (paired["ReS11_lf"] ** 2 + paired["ImS11_lf"] ** 2) ** 0.5
+    paired["AbsS11_hf"] = (paired["ReS11_hf"] ** 2 + paired["ImS11_hf"] ** 2) ** 0.5
+    error_squared = (
+        (paired["ReS11_hf"] - paired["ReS11_lf"]) ** 2
+        + (paired["ImS11_hf"] - paired["ImS11_lf"]) ** 2
+    )
+    correlations = {
+        "real": float(paired["ReS11_lf"].corr(paired["ReS11_hf"])),
+        "imag": float(paired["ImS11_lf"].corr(paired["ImS11_hf"])),
+    }
+
+    def ratio(numerator, denominator):
+        if numerator is None or denominator in (None, 0):
+            return None
+        return float(numerator) / float(denominator)
+
+    mesh_ratio = ratio(hf_status.get("mesh_cells"), lf_status.get("mesh_cells"))
+    lf_seconds = lf_status.get("solver_seconds", lf_status.get("elapsed_seconds"))
+    hf_seconds = hf_status.get("solver_seconds", hf_status.get("elapsed_seconds"))
+    time_ratio = ratio(hf_seconds, lf_seconds)
+    max_lf = float(paired["AbsS11_lf"].max())
+    max_hf = float(paired["AbsS11_hf"].max())
+    checks = {
+        "mesh_ratio": mesh_ratio is not None
+        and mesh_ratio >= float(thresholds["min_mesh_ratio"]),
+        "time_ratio": time_ratio is not None
+        and time_ratio >= float(thresholds["min_time_ratio"]),
+        "curve_correlation": all(
+            pd.notna(value) and value >= float(thresholds["min_correlation"])
+            for value in correlations.values()
+        ),
+        "lf_passivity": max_lf <= float(thresholds["max_lf_abs_s11"]),
+        "hf_passivity": max_hf <= float(thresholds["max_hf_abs_s11"]),
+    }
+    report = {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "metrics": {
+            "matching_frequency_points": int(len(paired)),
+            "lf_mesh_cells": lf_status.get("mesh_cells"),
+            "hf_mesh_cells": hf_status.get("mesh_cells"),
+            "mesh_ratio_hf_over_lf": mesh_ratio,
+            "lf_solver_seconds": lf_seconds,
+            "hf_solver_seconds": hf_seconds,
+            "time_ratio_hf_over_lf": time_ratio,
+            "correlation_real": correlations["real"] if pd.notna(correlations["real"]) else None,
+            "correlation_imag": correlations["imag"] if pd.notna(correlations["imag"]) else None,
+            "complex_rmse": float(error_squared.mean() ** 0.5),
+            "max_abs_s11_lf": max_lf,
+            "max_abs_s11_hf": max_hf,
+            "lf_passivity_violations": int((paired["AbsS11_lf"] > 1.0).sum()),
+            "hf_passivity_violations": int((paired["AbsS11_hf"] > 1.0).sum()),
+        },
+        "thresholds": dict(thresholds),
+    }
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    report["reason"] = (
+        "校准通过"
+        if not failed_checks
+        else "未通过检查项：" + ", ".join(failed_checks)
+    )
+    return report, paired
+
+
 class CampaignController:
     def __init__(
         self,
@@ -60,11 +146,27 @@ class CampaignController:
     def approval_path(self) -> Path:
         return self.layout["configs"] / "model_approval.json"
 
+    @property
+    def calibration_path(self) -> Path:
+        return self.layout["calibration"] / "fidelity_calibration.json"
+
     def geometry_fingerprint(self) -> str:
         payload = json.dumps(
             self.config["antenna"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()
+
+    def calibration_fingerprint(self) -> str:
+        payload = {
+            "antenna": self.config["antenna"],
+            "frequency": self.config["frequency"],
+            "fidelity": self.config["fidelity"],
+            "thresholds": self.config["calibration"],
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     def _preview_task(self) -> Dict[str, object]:
         design = {}
@@ -133,6 +235,34 @@ class CampaignController:
                 f"批量仿真已暂停：{approval.get('reason')}。请先构建单个模型并人工确认。"
             )
 
+    def calibration_status(self) -> Dict[str, object]:
+        if not self.calibration_path.exists():
+            return {"passed": False, "reason": "尚未进行 LF/HF 保真度校准"}
+        try:
+            with self.calibration_path.open("r", encoding="utf-8") as handle:
+                report = json.load(handle)
+        except (OSError, ValueError) as error:
+            return {"passed": False, "reason": f"校准报告无法读取：{error}"}
+        if report.get("calibration_fingerprint") != self.calibration_fingerprint():
+            return {"passed": False, "reason": "频段、天线或保真度设置已变化，旧校准已失效"}
+        return report
+
+    def require_fidelity_calibration(self) -> None:
+        calibration = self.config["calibration"]
+        if not calibration.get("require_before_large_batch", True):
+            return
+        total = sum(int(self.config["sampling"][key]) for key in (
+            "lf_designs", "hf_designs", "test_designs"
+        ))
+        if total <= int(calibration["large_batch_threshold"]):
+            return
+        status = self.calibration_status()
+        if not status.get("passed"):
+            raise RuntimeError(
+                f"批量仿真已暂停：{status.get('reason', '保真度校准未通过')}。"
+                "请先点击“保真度校准”，确认 LF 明显更快/更粗且与 HF 曲线相关。"
+            )
+
     def doctor(self) -> Dict[str, object]:
         checks = {
             "cst_python": str(self.cst_python),
@@ -143,6 +273,7 @@ class CampaignController:
             "workspace_parent_exists": self.root.parent.exists(),
             "antenna_recipe": self.recipe_summary,
             "model_approval": self.approval_status(),
+            "fidelity_calibration": self.calibration_status(),
         }
         if not checks["cst_python_exists"]:
             raise FileNotFoundError(f"CST bundled Python not found: {self.cst_python}")
@@ -157,6 +288,89 @@ class CampaignController:
             f"任务清单：{self.layout['campaign'] / 'manifest.csv'}（{len(manifest)} 个设计）"
         )
         return manifest
+
+    def _calibration_tasks(self) -> list[Dict[str, object]]:
+        catalog = parameter_catalog(self.config)
+        design = {
+            name: float(catalog[name]["value"]) for name in variable_names(self.config)
+        }
+        token = self.calibration_fingerprint()[:16]
+        return [
+            {
+                "task_id": f"calibration_{fidelity}_{token}",
+                "design_id": "calibration_midpoint",
+                "fidelity": fidelity,
+                "split": "calibration",
+                **design,
+            }
+            for fidelity in ("lf", "hf")
+        ]
+
+    def calibrate_fidelity(self, force: bool = False) -> Dict[str, object]:
+        """Run the same representative design at LF and HF, then verify separation."""
+        self.doctor()
+        self.require_model_approval()
+        tasks = self._calibration_tasks()
+        statuses: Dict[str, Dict] = {}
+        for current, task in enumerate(tasks, start=1):
+            fidelity = str(task["fidelity"])
+            output_dir = self.layout["cst_jobs"] / str(task["task_id"])
+            result_path = output_dir / "s11.csv"
+            status_path = output_dir / "status.json"
+            if not force and result_path.exists() and status_path.exists():
+                with status_path.open("r", encoding="utf-8") as handle:
+                    status = json.load(handle)
+                if status.get("status") == "completed":
+                    self.log_callback(f"复用已有 {fidelity.upper()} 校准结果：{result_path}")
+                else:
+                    status = self._run_one(task)
+            else:
+                status = self._run_one(task)
+            if status.get("status") != "completed":
+                raise RuntimeError(
+                    f"{fidelity.upper()} 校准仿真失败：{status.get('error', 'unknown error')}"
+                )
+            statuses[fidelity] = status
+            self.progress_callback(f"保真度校准 {fidelity.upper()}", current, 2)
+            if self.stop_requested and current < 2:
+                raise RuntimeError("保真度校准已安全停止")
+
+        lf_path = self.layout["cst_jobs"] / str(tasks[0]["task_id"]) / "s11.csv"
+        hf_path = self.layout["cst_jobs"] / str(tasks[1]["task_id"]) / "s11.csv"
+        report, paired = evaluate_fidelity_pair(
+            pd.read_csv(lf_path),
+            pd.read_csv(hf_path),
+            statuses["lf"],
+            statuses["hf"],
+            self.config["calibration"],
+        )
+        report.update(
+            {
+                "schema_version": 1,
+                "calibration_fingerprint": self.calibration_fingerprint(),
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "design": {
+                    name: float(tasks[0][name]) for name in variable_names(self.config)
+                },
+                "lf_task_id": tasks[0]["task_id"],
+                "hf_task_id": tasks[1]["task_id"],
+            }
+        )
+        self.layout["calibration"].mkdir(parents=True, exist_ok=True)
+        paired.to_csv(self.layout["calibration"] / "paired_s11.csv", index=False)
+        with self.calibration_path.open("w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, ensure_ascii=False, allow_nan=False)
+        metrics = report["metrics"]
+        self.log_callback(
+            "保真度校准{}：网格比 {:.2f}，耗时比 {:.2f}，Re/Im 相关性 {:.3f}/{:.3f}".format(
+                "通过" if report["passed"] else "未通过",
+                metrics["mesh_ratio_hf_over_lf"] or 0.0,
+                metrics["time_ratio_hf_over_lf"] or 0.0,
+                metrics["correlation_real"] or 0.0,
+                metrics["correlation_imag"] or 0.0,
+            )
+        )
+        return report
 
     def _job(self, task: Mapping) -> Dict:
         design = {name: float(task[name]) for name in variable_names(self.config)}
@@ -188,6 +402,9 @@ class CampaignController:
         self.log_callback(
             f"启动 CST：{task['design_id']} [{str(task['fidelity']).upper()}] {values}"
         )
+        creationflags = 0
+        if os.name == "nt":
+            creationflags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
         process = subprocess.Popen(
             command,
             cwd=str(Path(__file__).resolve().parent.parent),
@@ -196,6 +413,7 @@ class CampaignController:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=creationflags,
         )
         while process.poll() is None:
             if self.stop_requested:
@@ -217,6 +435,7 @@ class CampaignController:
         self.doctor()
         if not build_only:
             self.require_model_approval()
+            self.require_fidelity_calibration()
         manifest = self.prepare(overwrite=False)
         for column in ("status", "error", "elapsed_seconds"):
             manifest[column] = manifest[column].astype("object")
@@ -261,6 +480,8 @@ class CampaignController:
             archive.add(self.layout["campaign"], arcname="data/campaign")
             if self.layout["datasets"].exists():
                 archive.add(self.layout["datasets"], arcname="data/datasets")
+            if self.layout["calibration"].exists():
+                archive.add(self.layout["calibration"], arcname="data/calibration")
             if self.layout["configs"].exists():
                 archive.add(self.layout["configs"], arcname="configs")
             raw_root = self.layout["cst_jobs"]
