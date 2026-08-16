@@ -332,19 +332,20 @@ class CSTCampaignApp(tk.Tk):
         fields = (
             ("WSL 发行版", "wsl_distribution"),
             ("Linux 项目目录", "wsl_project_dir"),
+            ("Linux Python 路径", "wsl_python_path"),
             ("Linux .pt 模型路径", "wsl_model_path"),
         )
         for row, (label, key) in enumerate(fields):
             self._field(connection, row, label, key, width=62)
         ttk.Button(connection, text="浏览 WSL 模型…", command=self._browse_wsl_model).grid(
-            row=2, column=2, padx=(8, 0), pady=4
+            row=3, column=2, padx=(8, 0), pady=4
         )
         ttk.Button(
             connection,
             text="连接并读取模型",
             command=self._load_wsl_model,
             style="Accent.TButton",
-        ).grid(row=0, column=2, rowspan=2, padx=(8, 0), pady=4, sticky="nsew")
+        ).grid(row=0, column=2, rowspan=3, padx=(8, 0), pady=4, sticky="nsew")
         connection.columnconfigure(1, weight=1)
         self.prediction_model_summary = ttk.Label(
             connection,
@@ -352,7 +353,7 @@ class CSTCampaignApp(tk.Tk):
             foreground="#52606d",
         )
         self.prediction_model_summary.grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(8, 0)
+            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0)
         )
 
         middle = ttk.Frame(parent)
@@ -416,6 +417,10 @@ class CSTCampaignApp(tk.Tk):
             "wsl_distribution": self.app_settings.get("wsl_distribution", "CentOS8"),
             "wsl_project_dir": self.app_settings.get(
                 "wsl_project_dir", "/home/pota/mfsnn-antenna-surrogate"
+            ),
+            "wsl_python_path": self.app_settings.get(
+                "wsl_python_path",
+                "/mnt/c/Users/Administrator/Documents/ChatGPT/ann/.venv-linux/bin/python",
             ),
             "wsl_model_path": self.app_settings.get(
                 "wsl_model_path",
@@ -578,6 +583,7 @@ class CSTCampaignApp(tk.Tk):
                 self.variables["wsl_distribution"].get(),
                 self.variables["wsl_project_dir"].get(),
                 self.variables["wsl_model_path"].get(),
+                self.variables["wsl_python_path"].get(),
             )
         except Exception as error:
             messagebox.showerror("模型配置错误", str(error))
@@ -909,7 +915,12 @@ class CSTCampaignApp(tk.Tk):
                 "last_config": str(Path(config_path).resolve()),
                 "last_workspace": str(workspace),
             })
-            for key in ("wsl_distribution", "wsl_project_dir", "wsl_model_path"):
+            for key in (
+                "wsl_distribution",
+                "wsl_project_dir",
+                "wsl_python_path",
+                "wsl_model_path",
+            ):
                 if key in self.variables:
                     payload[key] = self.variables[key].get().strip()
             with self.settings_path.open("w", encoding="utf-8") as handle:

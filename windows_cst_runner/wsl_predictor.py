@@ -139,16 +139,23 @@ def unc_model_path_to_linux(path: str, distribution: str) -> Optional[str]:
 
 
 class WSLModelPredictor:
-    def __init__(self, distribution: str, project_dir: str, model_path: str):
+    def __init__(
+        self,
+        distribution: str,
+        project_dir: str,
+        model_path: str,
+        python_path: Optional[str] = None,
+    ):
         self.distribution = str(distribution).strip()
         self.project_dir = str(project_dir).rstrip("/")
         self.model_path = str(model_path).strip()
+        self._python_path = str(python_path or "").strip()
         if not self.distribution or not self.project_dir or not self.model_path:
             raise ValueError("请填写 WSL 发行版、Linux 项目目录和模型路径")
 
     @property
     def python_path(self) -> str:
-        return f"{self.project_dir}/.venv-linux/bin/python"
+        return self._python_path or f"{self.project_dir}/.venv-linux/bin/python"
 
     @property
     def launcher_path(self) -> str:
@@ -181,6 +188,10 @@ class WSLModelPredictor:
         )
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()
+            if "No such file or directory" in detail and self.python_path in detail:
+                raise RuntimeError(
+                    f"WSL Python 不存在：{self.python_path}。请填写实际虚拟环境的 bin/python 路径。"
+                )
             raise RuntimeError(f"WSL 模型调用失败：{detail}")
         return result.stdout.strip()
 

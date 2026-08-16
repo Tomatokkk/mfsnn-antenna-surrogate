@@ -198,7 +198,7 @@ python linux_train.py predict \
 
 v2.3.0 的第 5 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
 
-1. 填写 WSL 发行版（例如 `CentOS8`）、Linux 项目目录和 `.pt` 的 Linux 路径。
+1. 填写 WSL 发行版（例如 `CentOS8`）、Linux 项目目录、虚拟环境的 `bin/python` 路径和 `.pt` 的 Linux 路径。Python 不在项目目录时也可以直接指定，例如 `/mnt/c/.../.venv-linux/bin/python`。
 2. 点击“连接并读取模型”，程序会读取训练参数、边界和频率设置。
 3. 输入参数或点击“读取论文参数页数值”，再点击“生成 MFSNN 预测”。越界值会被拒绝，不允许外推。
 4. 点击“运行 HF CST 并对比”，程序会使用同一组参数在 Windows CST 中运行一次 HF 仿真，并叠加显示 Re(S11)、Im(S11) 和 |S11| dB 曲线。

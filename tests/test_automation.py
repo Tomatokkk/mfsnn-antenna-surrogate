@@ -21,6 +21,7 @@ from shared.config import (
 from windows_cst_runner.controller import CampaignController, evaluate_fidelity_pair
 from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _mesh_history, _parse_touchstone
 from windows_cst_runner.wsl_predictor import (
+    WSLModelPredictor,
     compare_prediction_to_cst,
     unc_model_path_to_linux,
     validate_model_parameters,
@@ -380,6 +381,16 @@ class TestWSLModelPrediction(unittest.TestCase):
             r"\\wsl.localhost\CentOS8\home\pota\model.pt", "CentOS8"
         )
         self.assertEqual(value, "/home/pota/model.pt")
+
+    def test_wsl_python_path_can_be_configured_independently(self):
+        predictor = WSLModelPredictor(
+            "CentOS8",
+            "/home/pota/project",
+            "/home/pota/model.pt",
+            "/opt/venv/bin/python",
+        )
+        self.assertEqual(predictor.python_path, "/opt/venv/bin/python")
+        self.assertEqual(predictor.launcher_path, "/home/pota/project/linux_train.py")
 
 
 if __name__ == "__main__":
