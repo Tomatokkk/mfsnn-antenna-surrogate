@@ -326,8 +326,8 @@ class CSTCampaignApp(tk.Tk):
 
     def _prompt_config_on_start(self):
         if messagebox.askyesno(
-            "读取天线配置",
-            "是否现在选择论文天线 JSON 配置？\n\n取消将继续使用随程序提供的 Antenna 1 smoke 配置。",
+            "打开已有实验配置",
+            "是否打开以前保存的实验配置？\n\n选择“否”将使用随程序提供的 Antenna 1 模板，然后进入工作目录选择。",
         ):
             self._choose_config()
 
