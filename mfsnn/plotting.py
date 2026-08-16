@@ -21,9 +21,9 @@ def plot_prediction_curve(
     test_frame: pd.DataFrame,
     prediction: np.ndarray,
     output_path: Path,
-) -> int:
+) -> object:
     """Plot one complete held-out frequency sweep and return its design id."""
-    design_id = int(test_frame["design_id"].iloc[0])
+    design_id = test_frame["design_id"].iloc[0]
     mask = test_frame["design_id"].to_numpy() == design_id
     curve = test_frame.loc[mask].sort_values("frequency")
     curve_prediction = prediction[mask][np.argsort(test_frame.loc[mask, "frequency"].to_numpy())]

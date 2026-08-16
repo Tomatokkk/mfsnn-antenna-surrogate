@@ -1,0 +1,255 @@
+"""Configuration-driven two-stage MFSNN training for CST campaign data."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Mapping, Sequence, Union
+
+import numpy as np
+import pandas as pd
+import torch
+
+from mfsnn.data import StandardScaler, make_loader
+from mfsnn.models import MFSNN
+from mfsnn.plotting import plot_prediction_curve, plot_training_history
+from mfsnn.training import (
+    choose_device,
+    predict,
+    regression_metrics,
+    set_seed,
+    train_hf_branches,
+    train_lfnn,
+)
+from shared.config import workspace_path
+
+
+INPUT_COLUMNS = ["W", "L", "frequency"]
+TARGET_COLUMNS = ["ReS11", "ImS11"]
+
+
+def _split_designs(frame: pd.DataFrame, validation_fraction: float, seed: int):
+    ids = frame["design_id"].drop_duplicates().to_numpy()
+    if len(ids) == 0:
+        raise ValueError("Dataset contains no designs")
+    if len(ids) == 1:
+        return frame.reset_index(drop=True), frame.reset_index(drop=True)
+    rng = np.random.default_rng(seed)
+    ids = rng.permutation(ids)
+    n_validation = max(1, int(round(len(ids) * validation_fraction)))
+    n_validation = min(n_validation, len(ids) - 1)
+    validation_ids = ids[:n_validation]
+    return (
+        frame[~frame.design_id.isin(validation_ids)].reset_index(drop=True),
+        frame[frame.design_id.isin(validation_ids)].reset_index(drop=True),
+    )
+
+
+def _arrays(frame, x_scaler, y_scaler):
+    return (
+        x_scaler.transform(frame[INPUT_COLUMNS].to_numpy()),
+        y_scaler.transform(frame[TARGET_COLUMNS].to_numpy()),
+    )
+
+
+def _validate_frame(frame: pd.DataFrame, label: str) -> None:
+    required = {"design_id", *INPUT_COLUMNS, *TARGET_COLUMNS}
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError(f"{label} dataset is missing columns: {sorted(missing)}")
+    if frame[list(required - {"design_id"})].isna().any().any():
+        raise ValueError(f"{label} dataset contains NaN values")
+
+
+def _uniform_frequency_subset(frame: pd.DataFrame, n_points: int) -> pd.DataFrame:
+    """Keep an equal-position subset of every complete frequency curve."""
+    curves = []
+    for _, curve in frame.groupby("design_id", sort=False):
+        curve = curve.sort_values("frequency").reset_index(drop=True)
+        if n_points >= len(curve):
+            curves.append(curve)
+            continue
+        indices = np.rint(np.linspace(0, len(curve) - 1, n_points)).astype(int)
+        curves.append(curve.iloc[np.unique(indices)])
+    return pd.concat(curves, ignore_index=True)
+
+
+def train_campaign(config: Mapping) -> dict:
+    root = workspace_path(config)
+    dataset_dir = root / "datasets"
+    lf_path = dataset_dir / "lf_dataset.csv"
+    hf_path = dataset_dir / "hf_dataset.csv"
+    test_path = dataset_dir / "test_dataset.csv"
+    for path in (lf_path, hf_path, test_path):
+        if not path.exists():
+            raise FileNotFoundError(f"Required CST dataset not found: {path}")
+
+    lf_frame = pd.read_csv(lf_path)
+    hf_frame = pd.read_csv(hf_path)
+    test_frame = pd.read_csv(test_path)
+    _validate_frame(lf_frame, "LF")
+    _validate_frame(hf_frame, "HF")
+    _validate_frame(test_frame, "test")
+    training_points = int(config["frequency"]["training_points"])
+    lf_frame = _uniform_frequency_subset(lf_frame, training_points)
+    hf_frame = _uniform_frequency_subset(hf_frame, training_points)
+    settings = config["training"]
+    seed = int(config["project"]["seed"])
+    set_seed(seed)
+
+    lf_train, lf_validation = _split_designs(
+        lf_frame, float(settings["validation_fraction"]), seed + 11
+    )
+    hf_train, hf_validation = _split_designs(
+        hf_frame, float(settings["validation_fraction"]), seed + 23
+    )
+    x_scaler = StandardScaler.fit(lf_train[INPUT_COLUMNS].to_numpy())
+    lf_y_scaler = StandardScaler.fit(lf_train[TARGET_COLUMNS].to_numpy())
+    hf_y_scaler = StandardScaler.fit(hf_train[TARGET_COLUMNS].to_numpy())
+
+    lf_train_x, lf_train_y = _arrays(lf_train, x_scaler, lf_y_scaler)
+    lf_val_x, lf_val_y = _arrays(lf_validation, x_scaler, lf_y_scaler)
+    hf_train_x, hf_train_y = _arrays(hf_train, x_scaler, hf_y_scaler)
+    hf_val_x, hf_val_y = _arrays(hf_validation, x_scaler, hf_y_scaler)
+    batch_size = int(settings["batch_size"])
+    loaders = {
+        "lf_train": make_loader(lf_train_x, lf_train_y, batch_size, True, seed),
+        "lf_val": make_loader(lf_val_x, lf_val_y, batch_size, False, seed),
+        "hf_train": make_loader(hf_train_x, hf_train_y, batch_size, True, seed + 1),
+        "hf_val": make_loader(hf_val_x, hf_val_y, batch_size, False, seed),
+    }
+
+    device = choose_device()
+    model = MFSNN(
+        input_dim=len(INPUT_COLUMNS),
+        lf_hidden=tuple(settings["lf_hidden"]),
+        hf_hidden=tuple(settings["hf_hidden"]),
+    ).to(device)
+    print(f"Step 1/4: train LFNN on {lf_train.design_id.nunique()} designs ({device})")
+    lf_result = train_lfnn(
+        model,
+        loaders["lf_train"],
+        loaders["lf_val"],
+        float(settings["lf_learning_rate"]),
+        float(settings["weight_decay"]),
+        int(settings["lf_epochs"]),
+        int(settings["patience"]),
+        float(settings["min_delta"]),
+        device,
+    )
+    print("Step 2/4: freeze LFNN")
+    model.freeze_lfnn()
+    print(f"Step 3/4: train HFNN1 + HFNN2 on {hf_train.design_id.nunique()} HF designs")
+    hf_result = train_hf_branches(
+        model,
+        loaders["hf_train"],
+        loaders["hf_val"],
+        float(settings["hf_learning_rate"]),
+        float(settings["weight_decay"]),
+        int(settings["hf_epochs"]),
+        int(settings["patience"]),
+        float(settings["min_delta"]),
+        device,
+    )
+    print("Step 4/4: evaluate independent HF test designs")
+    test_x = x_scaler.transform(test_frame[INPUT_COLUMNS].to_numpy())
+    prediction_scaled = predict(model, test_x, device)
+    prediction = hf_y_scaler.inverse_transform(prediction_scaled)
+    truth = test_frame[TARGET_COLUMNS].to_numpy(dtype=np.float32)
+    metrics = regression_metrics(truth, prediction)
+    metrics.update(
+        {
+            "lf_train_designs": int(lf_train.design_id.nunique()),
+            "hf_train_designs": int(hf_train.design_id.nunique()),
+            "test_designs": int(test_frame.design_id.nunique()),
+            "test_rows": len(test_frame),
+            "lf_best_epoch": lf_result.best_epoch,
+            "hf_best_epoch": hf_result.best_epoch,
+            "device": str(device),
+        }
+    )
+
+    output_dir = root / "training_outputs"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    predictions = test_frame[["design_id", *INPUT_COLUMNS, *TARGET_COLUMNS]].copy()
+    predictions[["PredReS11", "PredImS11"]] = prediction
+    predictions.to_csv(output_dir / "test_predictions.csv", index=False)
+    plotted_id = plot_prediction_curve(test_frame, prediction, output_dir / "hf_prediction_curves.png")
+    metrics["plotted_design_id"] = str(plotted_id)
+    plot_training_history(lf_result, hf_result, output_dir / "training_history.png")
+
+    checkpoint = {
+        "model_state_dict": model.state_dict(),
+        "input_scaler": x_scaler.state_dict(),
+        "lf_target_scaler": lf_y_scaler.state_dict(),
+        "hf_target_scaler": hf_y_scaler.state_dict(),
+        "input_columns": INPUT_COLUMNS,
+        "target_columns": TARGET_COLUMNS,
+        "lf_hidden": list(settings["lf_hidden"]),
+        "hf_hidden": list(settings["hf_hidden"]),
+        "frequency": config["frequency"],
+        "antenna": config["antenna"],
+    }
+    torch.save(checkpoint, output_dir / "mfsnn_model.pt")
+    with (output_dir / "metrics.json").open("w", encoding="utf-8") as handle:
+        json.dump(metrics, handle, indent=2, ensure_ascii=False)
+    _write_html_report(metrics, output_dir)
+    print(f"RMSE={metrics['rmse']:.6f}, MAE={metrics['mae']:.6f}")
+    print(f"Artifacts: {output_dir}")
+    return metrics
+
+
+def _write_html_report(metrics: Mapping, output_dir: Path) -> None:
+    html = f"""<!doctype html>
+<html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>MFSNN 训练报告</title>
+<style>body{{font:16px system-ui;max-width:1050px;margin:40px auto;color:#18212b}}
+.cards{{display:flex;gap:18px}}.card{{background:#f4f7fb;padding:18px 25px;border-radius:12px}}
+img{{max-width:100%;border:1px solid #dde3ea;border-radius:10px;margin-top:20px}}</style>
+<h1>MFSNN 天线模型训练报告</h1><div class=\"cards\">
+<div class=\"card\"><b>RMSE</b><br>{metrics['rmse']:.6f}</div>
+<div class=\"card\"><b>MAE</b><br>{metrics['mae']:.6f}</div>
+<div class=\"card\"><b>HF 测试结构</b><br>{metrics['test_designs']}</div></div>
+<h2>真实 HF 与 MFSNN 预测</h2><img src=\"hf_prediction_curves.png\">
+<h2>训练过程</h2><img src=\"training_history.png\"></html>"""
+    (output_dir / "report.html").write_text(html, encoding="utf-8")
+
+
+def load_model(checkpoint_path: Union[str, Path], device=None):
+    device = device or choose_device()
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    model = MFSNN(
+        input_dim=len(checkpoint["input_columns"]),
+        lf_hidden=checkpoint["lf_hidden"],
+        hf_hidden=checkpoint["hf_hidden"],
+    ).to(device)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.freeze_lfnn()
+    return model, checkpoint, device
+
+
+def predict_curve(
+    checkpoint_path: Union[str, Path],
+    w: float,
+    l: float,
+    output_path: Union[str, Path],
+):
+    model, checkpoint, device = load_model(checkpoint_path)
+    frequency_settings = checkpoint["frequency"]
+    frequency = np.linspace(
+        float(frequency_settings["start_ghz"]),
+        float(frequency_settings["stop_ghz"]),
+        int(frequency_settings["export_points"]),
+    )
+    x = np.column_stack((np.full_like(frequency, w), np.full_like(frequency, l), frequency))
+    x_state = checkpoint["input_scaler"]
+    y_state = checkpoint["hf_target_scaler"]
+    x_scaled = (x - np.asarray(x_state["mean"])) / np.asarray(x_state["scale"])
+    y_scaled = predict(model, x_scaled.astype(np.float32), device)
+    y = y_scaled * np.asarray(y_state["scale"]) + np.asarray(y_state["mean"])
+    frame = pd.DataFrame(
+        {"W": w, "L": l, "frequency": frequency, "PredReS11": y[:, 0], "PredImS11": y[:, 1]}
+    )
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(output, index=False)
+    return frame

@@ -1,0 +1,40 @@
+{
+  "project": {
+    "name": "antenna1_cpw_slot_paper",
+    "workspace": "runs/antenna1_paper",
+    "seed": 42
+  },
+  "cst": {
+    "install_dir": "D:\\cst2025",
+    "keep_projects": false,
+    "visible": false
+  },
+  "antenna": {
+    "variables": {
+      "W": [5.0, 10.0],
+      "L": [28.0, 50.0]
+    },
+    "fixed": {
+      "feed_width": 0.5,
+      "feed_gap": 4.0,
+      "substrate_thickness": 1.6,
+      "epsilon_r": 4.4,
+      "loss_tangent": 0.02,
+      "board_width": 130.0,
+      "board_length": 80.0,
+      "metal_thickness": 0.035,
+      "port_ground_margin": 4.0
+    }
+  },
+  "frequency": {
+    "start_ghz": 2.0,
+    "stop_ghz": 2.7,
+    "export_points": 71,
+    "training_points": 10
+  },
+  "sampling": {
+    "lf_designs": 124,
+    "hf_designs": 14,
+    "test_designs": 100
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "project": {
+    "name": "antenna1_cpw_slot_smoke",
+    "workspace": "runs/antenna1_smoke",
+    "seed": 42
+  },
+  "cst": {
+    "install_dir": "D:\\cst2025",
+    "keep_projects": true,
+    "visible": true
+  },
+  "sampling": {
+    "lf_designs": 2,
+    "hf_designs": 1,
+    "test_designs": 1
+  },
+  "frequency": {
+    "start_ghz": 2.0,
+    "stop_ghz": 2.7,
+    "export_points": 21,
+    "training_points": 10
+  },
+  "transfer": {
+    "mode": "none"
+  }
+}
