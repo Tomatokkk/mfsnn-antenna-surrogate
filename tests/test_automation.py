@@ -9,8 +9,17 @@ import torch
 from linux_mfsnn_trainer.pipeline import INPUT_COLUMNS
 from mfsnn.models import MFSNN
 from shared.campaign import build_campaign
-from shared.config import DEFAULT_CONFIG, load_config
-from windows_cst_runner.cst_worker import _parse_touchstone
+from shared.config import (
+    DEFAULT_CONFIG,
+    apply_parameter_selection,
+    load_config,
+    parameter_catalog,
+    save_workspace_bundle,
+    variable_names,
+    workspace_layout,
+)
+from windows_cst_runner.controller import CampaignController
+from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _parse_touchstone
 
 
 class TestCampaign(unittest.TestCase):
@@ -31,8 +40,25 @@ class TestCampaign(unittest.TestCase):
             self.assertEqual((manifest.fidelity == "lf").sum(), 3)
             self.assertEqual((manifest.split == "test").sum(), 1)
             self.assertTrue(manifest.task_id.is_unique)
-            self.assertTrue(manifest.W.between(5.0, 10.0).all())
-            self.assertTrue(manifest.L.between(28.0, 50.0).all())
+            self.assertTrue(manifest.Rx.between(5.0, 15.5).all())
+            self.assertTrue(manifest.Ry.between(5.0, 15.5).all())
+            self.assertTrue(manifest.Gx.between(6.0, 11.0).all())
+            self.assertTrue(manifest.Gy.between(6.0, 11.0).all())
+
+    def test_changed_ranges_require_manifest_regeneration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/test"}}), encoding="utf-8"
+            )
+            config = load_config(path)
+            build_campaign(config)
+            config["antenna"]["variables"]["Rx"]["bounds"][0] = 6.0
+            with self.assertRaises(ValueError):
+                build_campaign(config, overwrite=False)
 
 
 class TestTouchstoneContract(unittest.TestCase):
@@ -52,11 +78,171 @@ class TestTouchstoneContract(unittest.TestCase):
             self.assertEqual(list(frame.columns), ["design_id", "fidelity", "W", "L", "frequency", "ReS11", "ImS11"])
             self.assertAlmostEqual(frame.ReS11.iloc[0], -0.8)
 
+    def test_touchstone_columns_follow_arbitrary_design_variables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "s11.s1p"
+            target = root / "s11.csv"
+            source.write_text("# GHz S RI R 50\n1.0 -0.4 0.3\n", encoding="utf-8")
+            job = {
+                "design_id": "custom",
+                "fidelity": "hf",
+                "design": {"radius": 12.0, "gap": 0.8, "stub": 5.5},
+            }
+            _parse_touchstone(source, target, job)
+            frame = pd.read_csv(target)
+            self.assertEqual(
+                list(frame.columns),
+                [
+                    "design_id",
+                    "fidelity",
+                    "radius",
+                    "gap",
+                    "stub",
+                    "frequency",
+                    "ReS11",
+                    "ImS11",
+                ],
+            )
+
+
+class TestDeclarativeAntennaRecipe(unittest.TestCase):
+    def test_paper_recipe_is_loaded_and_expressions_are_evaluated(self):
+        config = load_config("configs/antenna1_paper.json")
+        self.assertEqual(variable_names(config), ["Rx", "Ry", "Gx", "Gy"])
+        self.assertEqual(config["antenna"]["source"]["figure"], "Fig. 2")
+        parameters = {
+            **config["antenna"]["fixed"],
+            "Rx": 10.25,
+            "Ry": 10.25,
+            "Gx": 8.5,
+            "Gy": 8.5,
+        }
+        history = _geometry_history(config["antenna"]["geometry"], parameters)
+        self.assertIn('.Name "left_ground"', history)
+        self.assertIn('.Name "radiator"', history)
+        self.assertIn('Solid.Add "antenna:feed_strip", "antenna:radiator"', history)
+        self.assertAlmostEqual(_evaluate("Gy+H1+g+Ry", parameters), 26.05)
+
+    def test_expression_language_rejects_code_execution(self):
+        with self.assertRaises(ValueError):
+            _evaluate("__import__('os').system('whoami')", {})
+
+    def test_recipe_cannot_be_opened_as_an_experiment(self):
+        with self.assertRaisesRegex(ValueError, "天线配方"):
+            load_config("configs/antennas/paper_2024_antenna1_wideband_monopole.json")
+
+    def test_workspace_bundle_keeps_config_recipe_and_outputs_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "external_workspace"
+            config = load_config("configs/antenna1_smoke.json")
+            target = save_workspace_bundle(config, destination)
+            self.assertEqual(target, destination / "configs" / "active_experiment.json")
+            loaded = load_config(target)
+            self.assertEqual(variable_names(loaded), ["Rx", "Ry", "Gx", "Gy"])
+            layout = workspace_layout(loaded)
+            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "packages", "training", "logs"):
+                self.assertTrue(layout[name].is_dir(), name)
+            experiment = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(
+                experiment["antenna"]["recipe"],
+                "antennas/paper_2024_antenna1_wideband_monopole.json",
+            )
+            recipe = json.loads(
+                (destination / "configs" / "antennas" / "paper_2024_antenna1_wideband_monopole.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("project", recipe)
+            self.assertEqual(recipe["source"]["figure"], "Fig. 2")
+
+    def test_campaign_columns_follow_custom_variable_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "custom.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "project": {"workspace": "runs/custom"},
+                        "antenna": {
+                            "variables": {
+                                "radius": {"bounds": [8, 15], "unit": "mm"},
+                                "gap": {"bounds": [0.2, 1.2], "unit": "mm"},
+                                "stub": {"bounds": [2, 8], "unit": "mm"},
+                            },
+                            "geometry": {
+                                "operations": [
+                                    {
+                                        "op": "brick",
+                                        "name": "body",
+                                        "x": ["-radius", "radius"],
+                                        "y": ["-radius", "radius"],
+                                        "z": [0, 1],
+                                    }
+                                ]
+                            },
+                        },
+                        "sampling": {"lf_designs": 2, "hf_designs": 1, "test_designs": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            manifest = build_campaign(config)
+            for name in ("radius", "gap", "stub"):
+                self.assertIn(name, manifest.columns)
+
+    def test_parameter_selection_changes_model_inputs(self):
+        config = load_config("configs/antenna1_paper.json")
+        catalog = parameter_catalog(config)
+        selections = {
+            name: {
+                "selected": name in {"Rx", "Ry", "g"},
+                "value": spec["value"],
+                "bounds": (
+                    spec.get("bounds")
+                    if name != "g"
+                    else [0.2, 0.5]
+                ),
+            }
+            for name, spec in catalog.items()
+        }
+        apply_parameter_selection(config, selections)
+        self.assertEqual(variable_names(config), ["Rx", "Ry", "g"])
+        self.assertNotIn("g", config["antenna"]["fixed"])
+
+
+class TestModelApprovalGate(unittest.TestCase):
+    def test_approval_is_required_and_invalidated_by_antenna_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/gate"}}), encoding="utf-8"
+            )
+            config = load_config(path)
+            controller = CampaignController(config)
+            with self.assertRaises(RuntimeError):
+                controller.require_model_approval()
+            task = controller._preview_task()
+            preview = controller.layout["cst_jobs"] / task["task_id"]
+            preview.mkdir(parents=True)
+            (preview / "model.cst").write_bytes(b"test")
+            (preview / "status.json").write_text(
+                json.dumps({"status": "built"}), encoding="utf-8"
+            )
+            controller.approve_preview()
+            controller.require_model_approval()
+            config["antenna"]["fixed"]["g"] = 0.35
+            self.assertFalse(controller.approval_status()["approved"])
+
 
 class TestPaperInputShape(unittest.TestCase):
-    def test_model_accepts_w_l_and_frequency(self):
+    def test_model_accepts_four_geometry_variables_and_frequency(self):
         model = MFSNN(input_dim=len(INPUT_COLUMNS))
-        self.assertEqual(tuple(model(torch.zeros(5, 3)).shape), (5, 2))
+        self.assertEqual(tuple(model(torch.zeros(5, 5)).shape), (5, 2))
 
 
 if __name__ == "__main__":

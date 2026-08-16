@@ -12,6 +12,23 @@ from shared.config import load_config, workspace_path
 from .pipeline import predict_curve, train_campaign
 
 
+def _prediction_parameters(items, legacy_w=None, legacy_l=None):
+    parameters = {}
+    if legacy_w is not None:
+        parameters["W"] = legacy_w
+    if legacy_l is not None:
+        parameters["L"] = legacy_l
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"Invalid --param {item!r}; expected NAME=VALUE")
+        name, value = item.split("=", 1)
+        name = name.strip()
+        if not name or name == "frequency":
+            raise ValueError(f"Invalid design-variable name in --param {item!r}")
+        parameters[name] = float(value)
+    return parameters
+
+
 def _unpack(package: Path, destination: Path):
     checksum_file = package.with_suffix(package.suffix + ".sha256")
     if checksum_file.exists():
@@ -42,8 +59,15 @@ def main(argv=None):
     unpack_parser.add_argument("--workspace", default=None, help="override project workspace")
     predict_parser = subparsers.add_parser("predict")
     predict_parser.add_argument("--model", required=True)
-    predict_parser.add_argument("--W", type=float, required=True)
-    predict_parser.add_argument("--L", type=float, required=True)
+    predict_parser.add_argument(
+        "--param",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="repeat once for every design variable",
+    )
+    predict_parser.add_argument("--W", type=float, help="legacy shortcut for Antenna 1")
+    predict_parser.add_argument("--L", type=float, help="legacy shortcut for Antenna 1")
     predict_parser.add_argument("--output", default="prediction.csv")
     args = parser.parse_args(argv)
     if args.command == "train":
@@ -57,7 +81,8 @@ def main(argv=None):
             config["project"]["workspace"] = args.workspace
         _unpack(Path(args.package), workspace_path(config))
     elif args.command == "predict":
-        frame = predict_curve(args.model, args.W, args.L, args.output)
+        parameters = _prediction_parameters(args.param, args.W, args.L)
+        frame = predict_curve(args.model, parameters, args.output)
         print(f"Saved {len(frame)} predicted frequency points to {args.output}")
     return 0
 

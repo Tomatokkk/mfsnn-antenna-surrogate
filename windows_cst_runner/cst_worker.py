@@ -8,6 +8,7 @@ package. The desktop controller writes a JSON job and launches this file with
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import json
 import math
@@ -40,21 +41,308 @@ def _brick(name, component, material, xr, yr, zr):
     )
 
 
+_BINARY_OPERATORS = {
+    ast.Add: lambda left, right: left + right,
+    ast.Sub: lambda left, right: left - right,
+    ast.Mult: lambda left, right: left * right,
+    ast.Div: lambda left, right: left / right,
+    ast.Pow: lambda left, right: left**right,
+}
+_UNARY_OPERATORS = {ast.UAdd: lambda value: value, ast.USub: lambda value: -value}
+
+
+def _evaluate(expression, parameters):
+    """Evaluate the small arithmetic language accepted by geometry recipes."""
+    if isinstance(expression, (int, float)):
+        return float(expression)
+    tree = ast.parse(str(expression), mode="eval")
+
+    def visit(node):
+        if isinstance(node, ast.Expression):
+            return visit(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.Name) and node.id in parameters:
+            return float(parameters[node.id])
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPERATORS:
+            return _BINARY_OPERATORS[type(node.op)](visit(node.left), visit(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPERATORS:
+            return _UNARY_OPERATORS[type(node.op)](visit(node.operand))
+        raise ValueError("Unsafe or unknown geometry expression: {!r}".format(expression))
+
+    value = visit(tree)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite geometry expression: {!r}".format(expression))
+    return value
+
+
+def _value(expression, parameters):
+    return "{:.12g}".format(_evaluate(expression, parameters))
+
+
+def _range(specification, parameters):
+    if not isinstance(specification, list) or len(specification) != 2:
+        raise ValueError("Geometry ranges must contain exactly two expressions")
+    return (_value(specification[0], parameters), _value(specification[1], parameters))
+
+
+def _cylinder(name, component, material, axis, center, radius, axis_range, parameters):
+    if str(axis).lower() != "z":
+        raise ValueError("Declarative cylinder currently supports only the z axis")
+    return "\n".join(
+        [
+            "With Cylinder",
+            " .Reset",
+            " .Name {}".format(_q(name)),
+            " .Component {}".format(_q(component)),
+            " .Material {}".format(_q(material)),
+            " .Axis {}".format(_q(axis)),
+            " .OuterRadius {}".format(_q(_value(radius, parameters))),
+            ' .InnerRadius "0"',
+            " .Xcenter {}".format(_q(_value(center[0], parameters))),
+            " .Ycenter {}".format(_q(_value(center[1], parameters))),
+            " .Zcenter {}".format(_q(_value(center[2], parameters))),
+            " .Zrange {}, {}".format(
+                _q(_value(axis_range[0], parameters)),
+                _q(_value(axis_range[1], parameters)),
+            ),
+            " .Create",
+            "End With",
+        ]
+    )
+
+
+def _extrude_polygon(name, component, material, points, zr, parameters):
+    if len(points) < 3:
+        raise ValueError("A polygon requires at least three points")
+    z0 = _evaluate(zr[0], parameters)
+    z1 = _evaluate(zr[1], parameters)
+    if z1 <= z0:
+        raise ValueError("Polygon extrusion z range must be increasing")
+    resolved = [
+        (_value(point[0], parameters), _value(point[1], parameters)) for point in points
+    ]
+    lines = [
+        "With Extrude",
+        " .Reset",
+        " .Name {}".format(_q(name)),
+        " .Component {}".format(_q(component)),
+        " .Material {}".format(_q(material)),
+        ' .Mode "Pointlist"',
+        " .Height {}".format(_q("{:.12g}".format(z1 - z0))),
+        ' .Twist "0.0"',
+        ' .Taper "0.0"',
+        " .Origin {}, {}, {}".format(_q(0), _q(0), _q("{:.12g}".format(z0))),
+        ' .Uvector "1.0", "0.0", "0.0"',
+        ' .Vvector "0.0", "1.0", "0.0"',
+        " .Point {}, {}".format(_q(resolved[0][0]), _q(resolved[0][1])),
+    ]
+    lines.extend(
+        " .LineTo {}, {}".format(_q(x_value), _q(y_value))
+        for x_value, y_value in resolved[1:]
+    )
+    lines.extend(
+        [
+            " .LineTo {}, {}".format(_q(resolved[0][0]), _q(resolved[0][1])),
+            " .Create",
+            "End With",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _ellipse_points(operation, parameters):
+    center = operation.get("center", [0, 0])
+    center_x = _evaluate(center[0], parameters)
+    center_y = _evaluate(center[1], parameters)
+    diameter_x = _evaluate(operation["diameter_x"], parameters)
+    diameter_y = _evaluate(operation["diameter_y"], parameters)
+    if diameter_x <= 0 or diameter_y <= 0:
+        raise ValueError("Ellipse diameters must be positive")
+    segments = int(operation.get("segments", 96))
+    if segments < 24 or segments > 720:
+        raise ValueError("Ellipse segments must be between 24 and 720")
+    return [
+        [
+            center_x + 0.5 * diameter_x * math.cos(2.0 * math.pi * index / segments),
+            center_y + 0.5 * diameter_y * math.sin(2.0 * math.pi * index / segments),
+        ]
+        for index in range(segments)
+    ]
+
+
+def _geometry_history(geometry, parameters):
+    commands = []
+    for operation in geometry["operations"]:
+        kind = operation["op"]
+        if kind == "brick":
+            commands.append(
+                _brick(
+                    operation["name"],
+                    operation.get("component", "antenna"),
+                    operation.get("material", "PEC"),
+                    _range(operation["x"], parameters),
+                    _range(operation["y"], parameters),
+                    _range(operation["z"], parameters),
+                )
+            )
+        elif kind == "cylinder":
+            commands.append(
+                _cylinder(
+                    operation["name"],
+                    operation.get("component", "antenna"),
+                    operation.get("material", "PEC"),
+                    operation.get("axis", "z"),
+                    operation.get("center", [0, 0, 0]),
+                    operation["radius"],
+                    operation["range"],
+                    parameters,
+                )
+            )
+        elif kind == "polygon":
+            commands.append(
+                _extrude_polygon(
+                    operation["name"],
+                    operation.get("component", "antenna"),
+                    operation.get("material", "PEC"),
+                    operation["points"],
+                    operation["z"],
+                    parameters,
+                )
+            )
+        elif kind == "ellipse":
+            commands.append(
+                _extrude_polygon(
+                    operation["name"],
+                    operation.get("component", "antenna"),
+                    operation.get("material", "PEC"),
+                    _ellipse_points(operation, parameters),
+                    operation["z"],
+                    parameters,
+                )
+            )
+        elif kind in {"subtract", "add", "intersect"}:
+            macro = {"subtract": "Subtract", "add": "Add", "intersect": "Intersect"}[kind]
+            commands.append(
+                'Solid.{} {}, {}'.format(macro, _q(operation["target"]), _q(operation["tool"]))
+            )
+        elif kind == "delete":
+            commands.append("Solid.Delete {}".format(_q(operation["target"])))
+        else:
+            raise ValueError("Unsupported geometry operation: {}".format(kind))
+    return "\n".join(commands)
+
+
+def _material_history(material, parameters, mesh, reference_frequency):
+    if material.get("kind", "dielectric") != "dielectric":
+        raise ValueError("Only dielectric recipe materials need explicit CST creation")
+    epsilon = _value(material["epsilon_r"], parameters)
+    loss = _evaluate(material.get("loss_tangent", 0), parameters)
+    if not mesh.get("lossy_material", True):
+        loss = 0.0
+    return "\n".join(
+        [
+            "With Material",
+            " .Reset",
+            " .Name {}".format(_q(material["name"])),
+            ' .FrqType "hf"',
+            ' .Type "Normal"',
+            " .Epsilon {}".format(_q(epsilon)),
+            ' .Mu "1.0"',
+            " .TanD {}".format(_q("{:.12g}".format(loss))),
+            " .TanDFreq {}".format(_q(reference_frequency)),
+            " .TanDGiven {}".format(_q("True" if loss > 0 else "False")),
+            ' .TanDModel "ConstTanD"',
+            ' .Colour "0.94", "0.82", "0.34"',
+            " .Create",
+            "End With",
+        ]
+    )
+
+
+def _boundary_history(boundaries):
+    return "\n".join(
+        [
+            "With Boundary",
+            " .Xmin {}".format(_q(boundaries.get("xmin", "expanded open"))),
+            " .Xmax {}".format(_q(boundaries.get("xmax", "expanded open"))),
+            " .Ymin {}".format(_q(boundaries.get("ymin", "expanded open"))),
+            " .Ymax {}".format(_q(boundaries.get("ymax", "expanded open"))),
+            " .Zmin {}".format(_q(boundaries.get("zmin", "expanded open"))),
+            " .Zmax {}".format(_q(boundaries.get("zmax", "expanded open"))),
+            ' .Xsymmetry "none"',
+            ' .Ysymmetry "none"',
+            ' .Zsymmetry "none"',
+            " .ApplyInAllDirections False",
+            "End With",
+        ]
+    )
+
+
+def _port_history(port, parameters):
+    if port.get("kind", "waveguide") != "waveguide":
+        raise ValueError("This release supports waveguide ports in declarative recipes")
+    xr = _range(port["x"], parameters)
+    yr = _range(port["y"], parameters)
+    zr = _range(port["z"], parameters)
+    return "\n".join(
+        [
+            "With Port",
+            " .Reset",
+            " .PortNumber {}".format(_q(port.get("number", 1))),
+            " .NumberOfModes {}".format(_q(port.get("modes", 1))),
+            " .AdjustPolarization False",
+            ' .PolarizationAngle "0.0"',
+            ' .ReferencePlaneDistance "0"',
+            ' .TextSize "50"',
+            ' .Coordinates "Free"',
+            " .Orientation {}".format(_q(port.get("orientation", "ymin"))),
+            " .PortOnBound False",
+            " .ClipPickedPortToBound False",
+            " .Xrange {}, {}".format(_q(xr[0]), _q(xr[1])),
+            " .Yrange {}, {}".format(_q(yr[0]), _q(yr[1])),
+            " .Zrange {}, {}".format(_q(zr[0]), _q(zr[1])),
+            " .Create",
+            "End With",
+        ]
+    )
+
+
+def validate_antenna_recipe(antenna):
+    """Validate a recipe without importing CST or starting a licensed process."""
+    design = {}
+    for name, supplied in antenna["variables"].items():
+        bounds = supplied.get("bounds") if isinstance(supplied, dict) else supplied
+        design[name] = 0.5 * (float(bounds[0]) + float(bounds[1]))
+    parameters = {str(name): float(value) for name, value in antenna["fixed"].items()}
+    parameters.update(design)
+    geometry = antenna["geometry"]
+    _geometry_history(geometry, parameters)
+    for material in geometry.get("materials", []):
+        _material_history(material, parameters, {"lossy_material": True}, 1.0)
+    ports = geometry.get("ports", [])
+    if not ports:
+        raise ValueError("antenna.geometry.ports must contain at least one port")
+    for port in ports:
+        _port_history(port, parameters)
+    return {
+        "name": antenna.get("name", antenna.get("type", "unnamed")),
+        "design_variables": design,
+        "geometry_operations": len(geometry["operations"]),
+        "ports": len(ports),
+    }
+
+
 def _build_project(project, job):
     antenna = job["antenna"]
     fixed = antenna["fixed"]
+    geometry_recipe = antenna.get("geometry")
+    if not geometry_recipe:
+        raise ValueError("antenna.geometry is required for CST model generation")
     frequency = job["frequency"]
     mesh = job["mesh"]
-    w_slot = float(job["design"]["W"])
-    l_slot = float(job["design"]["L"])
-    feed_width = float(fixed["feed_width"])
-    feed_gap = float(fixed["feed_gap"])
-    h = float(fixed["substrate_thickness"])
-    metal_t = float(fixed["metal_thickness"])
-    board_w = float(fixed["board_width"])
-    board_l = float(fixed["board_length"])
-    eps = float(fixed["epsilon_r"])
-    tan_d = float(fixed["loss_tangent"]) if mesh.get("lossy_material", True) else 0.0
+    parameters = {str(name): float(value) for name, value in fixed.items()}
+    parameters.update({str(name): float(value) for name, value in job["design"].items()})
     f_ref = 0.5 * (float(frequency["start_ghz"]) + float(frequency["stop_ghz"]))
 
     project.model3d.add_to_history(
@@ -75,123 +363,27 @@ def _build_project(project, job):
             ]
         ),
     )
+    for material in geometry_recipe.get("materials", []):
+        project.model3d.add_to_history(
+            "Create material {}".format(material["name"]),
+            _material_history(material, parameters, mesh, f_ref),
+        )
     project.model3d.add_to_history(
-        "Create FR4 material",
-        "\n".join(
-            [
-                "With Material",
-                " .Reset",
-                ' .Name "MFSNN_FR4"',
-                ' .FrqType "hf"',
-                ' .Type "Normal"',
-                " .Epsilon {}".format(_q(eps)),
-                ' .Mu "1.0"',
-                " .TanD {}".format(_q(tan_d)),
-                " .TanDFreq {}".format(_q(f_ref)),
-                " .TanDGiven {}".format(_q("True" if tan_d > 0 else "False")),
-                ' .TanDModel "ConstTanD"',
-                ' .Colour "0.94", "0.82", "0.34"',
-                " .Create",
-                "End With",
-            ]
-        ),
+        "Create configured antenna geometry",
+        _geometry_history(geometry_recipe, parameters),
     )
-    geometry = [
-        _brick(
-            "substrate",
-            "antenna",
-            "MFSNN_FR4",
-            (-board_w / 2.0, board_w / 2.0),
-            (-board_l / 2.0, board_l / 2.0),
-            (0.0, h),
-        ),
-        _brick(
-            "ground",
-            "antenna",
-            "PEC",
-            (-board_w / 2.0, board_w / 2.0),
-            (-board_l / 2.0, board_l / 2.0),
-            (h, h + metal_t),
-        ),
-        _brick(
-            "left_slot_tool",
-            "tools",
-            "Vacuum",
-            (-(feed_width / 2.0 + feed_gap + l_slot), -(feed_width / 2.0 + feed_gap)),
-            (-w_slot / 2.0, w_slot / 2.0),
-            (h - metal_t, h + 2.0 * metal_t),
-        ),
-        'Solid.Subtract "antenna:ground", "tools:left_slot_tool"',
-        _brick(
-            "right_slot_tool",
-            "tools",
-            "Vacuum",
-            (feed_width / 2.0 + feed_gap, feed_width / 2.0 + feed_gap + l_slot),
-            (-w_slot / 2.0, w_slot / 2.0),
-            (h - metal_t, h + 2.0 * metal_t),
-        ),
-        'Solid.Subtract "antenna:ground", "tools:right_slot_tool"',
-        _brick(
-            "feed_gap_tool",
-            "tools",
-            "Vacuum",
-            (-(feed_width / 2.0 + feed_gap), feed_width / 2.0 + feed_gap),
-            (-board_l / 2.0, w_slot / 2.0),
-            (h - metal_t, h + 2.0 * metal_t),
-        ),
-        'Solid.Subtract "antenna:ground", "tools:feed_gap_tool"',
-        _brick(
-            "feed_strip",
-            "antenna",
-            "PEC",
-            (-feed_width / 2.0, feed_width / 2.0),
-            (-board_l / 2.0, w_slot / 2.0),
-            (h, h + metal_t),
-        ),
-    ]
-    project.model3d.add_to_history("Create CPW slot dipole", "\n".join(geometry))
-
-    boundary = "\n".join(
-        [
-            "With Boundary",
-            ' .Xmin "expanded open"',
-            ' .Xmax "expanded open"',
-            ' .Ymin "expanded open"',
-            ' .Ymax "expanded open"',
-            ' .Zmin "expanded open"',
-            ' .Zmax "expanded open"',
-            ' .Xsymmetry "none"',
-            ' .Ysymmetry "none"',
-            ' .Zsymmetry "none"',
-            " .ApplyInAllDirections False",
-            "End With",
-        ]
+    project.model3d.add_to_history(
+        "Configure boundaries",
+        _boundary_history(geometry_recipe.get("boundaries", {})),
     )
-    project.model3d.add_to_history("Open boundaries", boundary)
-
-    port_half_width = feed_width / 2.0 + feed_gap + float(fixed["port_ground_margin"])
-    port = "\n".join(
-        [
-            "With Port",
-            " .Reset",
-            ' .PortNumber "1"',
-            ' .NumberOfModes "1"',
-            " .AdjustPolarization False",
-            ' .PolarizationAngle "0.0"',
-            ' .ReferencePlaneDistance "0"',
-            ' .TextSize "50"',
-            ' .Coordinates "Free"',
-            ' .Orientation "ymin"',
-            " .PortOnBound False",
-            " .ClipPickedPortToBound False",
-            " .Xrange {}, {}".format(_q(-port_half_width), _q(port_half_width)),
-            " .Yrange {}, {}".format(_q(-board_l / 2.0), _q(-board_l / 2.0)),
-            " .Zrange {}, {}".format(_q(0.0), _q(h + metal_t)),
-            " .Create",
-            "End With",
-        ]
-    )
-    project.model3d.add_to_history("Create CPW waveguide port", port)
+    ports = geometry_recipe.get("ports", [])
+    if not ports:
+        raise ValueError("antenna.geometry.ports must contain at least one port")
+    for port in ports:
+        project.model3d.add_to_history(
+            "Create configured port {}".format(port.get("number", 1)),
+            _port_history(port, parameters),
+        )
 
     project.model3d.add_to_history(
         "Configure mesh",
@@ -263,16 +455,18 @@ def _parse_touchstone(source, target, job):
             values.append((frequency, real, imag))
     if not values:
         raise RuntimeError("Touchstone export contains no S11 samples: {}".format(source))
+    design_names = list(job["design"])
     with target.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["design_id", "fidelity", "W", "L", "frequency", "ReS11", "ImS11"])
+        writer.writerow(
+            ["design_id", "fidelity"] + design_names + ["frequency", "ReS11", "ImS11"]
+        )
         for frequency, real, imag in values:
             writer.writerow(
                 [
                     job["design_id"],
                     job["fidelity"],
-                    job["design"]["W"],
-                    job["design"]["L"],
+                    *[job["design"][name] for name in design_names],
                     frequency,
                     real,
                     imag,

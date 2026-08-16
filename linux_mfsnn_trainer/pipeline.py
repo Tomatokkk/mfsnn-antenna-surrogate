@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Mapping, Sequence, Union
+from typing import Mapping, Union
 
 import numpy as np
 import pandas as pd
@@ -21,10 +21,12 @@ from mfsnn.training import (
     train_hf_branches,
     train_lfnn,
 )
-from shared.config import workspace_path
+from shared.config import initialize_workspace, variable_names
 
 
-INPUT_COLUMNS = ["W", "L", "frequency"]
+# Backward-compatible public constant for the paper's first antenna.  Training
+# itself derives these columns from the selected antenna recipe.
+INPUT_COLUMNS = ["Rx", "Ry", "Gx", "Gy", "frequency"]
 TARGET_COLUMNS = ["ReS11", "ImS11"]
 
 
@@ -45,15 +47,15 @@ def _split_designs(frame: pd.DataFrame, validation_fraction: float, seed: int):
     )
 
 
-def _arrays(frame, x_scaler, y_scaler):
+def _arrays(frame, input_columns, x_scaler, y_scaler):
     return (
-        x_scaler.transform(frame[INPUT_COLUMNS].to_numpy()),
+        x_scaler.transform(frame[input_columns].to_numpy()),
         y_scaler.transform(frame[TARGET_COLUMNS].to_numpy()),
     )
 
 
-def _validate_frame(frame: pd.DataFrame, label: str) -> None:
-    required = {"design_id", *INPUT_COLUMNS, *TARGET_COLUMNS}
+def _validate_frame(frame: pd.DataFrame, label: str, input_columns) -> None:
+    required = {"design_id", *input_columns, *TARGET_COLUMNS}
     missing = required - set(frame.columns)
     if missing:
         raise ValueError(f"{label} dataset is missing columns: {sorted(missing)}")
@@ -75,8 +77,9 @@ def _uniform_frequency_subset(frame: pd.DataFrame, n_points: int) -> pd.DataFram
 
 
 def train_campaign(config: Mapping) -> dict:
-    root = workspace_path(config)
-    dataset_dir = root / "datasets"
+    input_columns = [*variable_names(config), "frequency"]
+    layout = initialize_workspace(config)
+    dataset_dir = layout["datasets"]
     lf_path = dataset_dir / "lf_dataset.csv"
     hf_path = dataset_dir / "hf_dataset.csv"
     test_path = dataset_dir / "test_dataset.csv"
@@ -87,9 +90,9 @@ def train_campaign(config: Mapping) -> dict:
     lf_frame = pd.read_csv(lf_path)
     hf_frame = pd.read_csv(hf_path)
     test_frame = pd.read_csv(test_path)
-    _validate_frame(lf_frame, "LF")
-    _validate_frame(hf_frame, "HF")
-    _validate_frame(test_frame, "test")
+    _validate_frame(lf_frame, "LF", input_columns)
+    _validate_frame(hf_frame, "HF", input_columns)
+    _validate_frame(test_frame, "test", input_columns)
     training_points = int(config["frequency"]["training_points"])
     lf_frame = _uniform_frequency_subset(lf_frame, training_points)
     hf_frame = _uniform_frequency_subset(hf_frame, training_points)
@@ -103,14 +106,14 @@ def train_campaign(config: Mapping) -> dict:
     hf_train, hf_validation = _split_designs(
         hf_frame, float(settings["validation_fraction"]), seed + 23
     )
-    x_scaler = StandardScaler.fit(lf_train[INPUT_COLUMNS].to_numpy())
+    x_scaler = StandardScaler.fit(lf_train[input_columns].to_numpy())
     lf_y_scaler = StandardScaler.fit(lf_train[TARGET_COLUMNS].to_numpy())
     hf_y_scaler = StandardScaler.fit(hf_train[TARGET_COLUMNS].to_numpy())
 
-    lf_train_x, lf_train_y = _arrays(lf_train, x_scaler, lf_y_scaler)
-    lf_val_x, lf_val_y = _arrays(lf_validation, x_scaler, lf_y_scaler)
-    hf_train_x, hf_train_y = _arrays(hf_train, x_scaler, hf_y_scaler)
-    hf_val_x, hf_val_y = _arrays(hf_validation, x_scaler, hf_y_scaler)
+    lf_train_x, lf_train_y = _arrays(lf_train, input_columns, x_scaler, lf_y_scaler)
+    lf_val_x, lf_val_y = _arrays(lf_validation, input_columns, x_scaler, lf_y_scaler)
+    hf_train_x, hf_train_y = _arrays(hf_train, input_columns, x_scaler, hf_y_scaler)
+    hf_val_x, hf_val_y = _arrays(hf_validation, input_columns, x_scaler, hf_y_scaler)
     batch_size = int(settings["batch_size"])
     loaders = {
         "lf_train": make_loader(lf_train_x, lf_train_y, batch_size, True, seed),
@@ -121,7 +124,7 @@ def train_campaign(config: Mapping) -> dict:
 
     device = choose_device()
     model = MFSNN(
-        input_dim=len(INPUT_COLUMNS),
+        input_dim=len(input_columns),
         lf_hidden=tuple(settings["lf_hidden"]),
         hf_hidden=tuple(settings["hf_hidden"]),
     ).to(device)
@@ -152,7 +155,7 @@ def train_campaign(config: Mapping) -> dict:
         device,
     )
     print("Step 4/4: evaluate independent HF test designs")
-    test_x = x_scaler.transform(test_frame[INPUT_COLUMNS].to_numpy())
+    test_x = x_scaler.transform(test_frame[input_columns].to_numpy())
     prediction_scaled = predict(model, test_x, device)
     prediction = hf_y_scaler.inverse_transform(prediction_scaled)
     truth = test_frame[TARGET_COLUMNS].to_numpy(dtype=np.float32)
@@ -169,9 +172,9 @@ def train_campaign(config: Mapping) -> dict:
         }
     )
 
-    output_dir = root / "training_outputs"
+    output_dir = layout["training"]
     output_dir.mkdir(parents=True, exist_ok=True)
-    predictions = test_frame[["design_id", *INPUT_COLUMNS, *TARGET_COLUMNS]].copy()
+    predictions = test_frame[["design_id", *input_columns, *TARGET_COLUMNS]].copy()
     predictions[["PredReS11", "PredImS11"]] = prediction
     predictions.to_csv(output_dir / "test_predictions.csv", index=False)
     plotted_id = plot_prediction_curve(test_frame, prediction, output_dir / "hf_prediction_curves.png")
@@ -183,7 +186,7 @@ def train_campaign(config: Mapping) -> dict:
         "input_scaler": x_scaler.state_dict(),
         "lf_target_scaler": lf_y_scaler.state_dict(),
         "hf_target_scaler": hf_y_scaler.state_dict(),
-        "input_columns": INPUT_COLUMNS,
+        "input_columns": input_columns,
         "target_columns": TARGET_COLUMNS,
         "lf_hidden": list(settings["lf_hidden"]),
         "hf_hidden": list(settings["hf_hidden"]),
@@ -229,8 +232,7 @@ def load_model(checkpoint_path: Union[str, Path], device=None):
 
 def predict_curve(
     checkpoint_path: Union[str, Path],
-    w: float,
-    l: float,
+    parameters: Mapping[str, float],
     output_path: Union[str, Path],
 ):
     model, checkpoint, device = load_model(checkpoint_path)
@@ -240,15 +242,40 @@ def predict_curve(
         float(frequency_settings["stop_ghz"]),
         int(frequency_settings["export_points"]),
     )
-    x = np.column_stack((np.full_like(frequency, w), np.full_like(frequency, l), frequency))
+    design_columns = [name for name in checkpoint["input_columns"] if name != "frequency"]
+    missing = [name for name in design_columns if name not in parameters]
+    extra = [name for name in parameters if name not in design_columns]
+    if missing or extra:
+        raise ValueError(
+            "Prediction parameters do not match the model; missing={}, extra={}".format(
+                missing, extra
+            )
+        )
+    bounds = checkpoint.get("antenna", {}).get("variables", {})
+    for name in design_columns:
+        supplied = bounds.get(name)
+        limits = supplied.get("bounds") if isinstance(supplied, Mapping) else supplied
+        if limits and not float(limits[0]) <= float(parameters[name]) <= float(limits[1]):
+            raise ValueError(
+                f"{name}={parameters[name]} is outside the training range {limits}"
+            )
+    columns = []
+    for name in checkpoint["input_columns"]:
+        if name == "frequency":
+            columns.append(frequency)
+        else:
+            columns.append(np.full_like(frequency, float(parameters[name])))
+    x = np.column_stack(columns)
     x_state = checkpoint["input_scaler"]
     y_state = checkpoint["hf_target_scaler"]
     x_scaled = (x - np.asarray(x_state["mean"])) / np.asarray(x_state["scale"])
     y_scaled = predict(model, x_scaled.astype(np.float32), device)
     y = y_scaled * np.asarray(y_state["scale"]) + np.asarray(y_state["mean"])
-    frame = pd.DataFrame(
-        {"W": w, "L": l, "frequency": frequency, "PredReS11": y[:, 0], "PredImS11": y[:, 1]}
+    result = {name: float(parameters[name]) for name in design_columns}
+    result.update(
+        {"frequency": frequency, "PredReS11": y[:, 0], "PredImS11": y[:, 1]}
     )
+    frame = pd.DataFrame(result)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(output, index=False)

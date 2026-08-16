@@ -1,13 +1,17 @@
 {
+  "schema_version": 2,
   "project": {
-    "name": "antenna1_cpw_slot_smoke",
-    "workspace": "runs/antenna1_smoke",
+    "name": "antenna1_wideband_monopole_smoke",
+    "workspace": "",
     "seed": 42
   },
   "cst": {
     "install_dir": "D:\\cst2025",
     "keep_projects": true,
     "visible": true
+  },
+  "antenna": {
+    "recipe": "antennas/paper_2024_antenna1_wideband_monopole.json"
   },
   "sampling": {
     "lf_designs": 2,
@@ -16,9 +20,9 @@
   },
   "frequency": {
     "start_ghz": 2.0,
-    "stop_ghz": 2.7,
-    "export_points": 21,
-    "training_points": 10
+    "stop_ghz": 10.0,
+    "export_points": 41,
+    "training_points": 25
   },
   "transfer": {
     "mode": "none"

@@ -1,12 +1,16 @@
 # MFSNN Antenna Surrogate with CST 2025
 
-一个可以从 CST 2025 自动仿真走到 PyTorch 多保真神经网络训练的最小完整工程。工程实现论文 **Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network** 中的第一种简单天线（CPW-fed slot dipole, Antenna 1），同时保留原来的 FakeSimulator 示例。
+一个可以从 CST 2025 自动仿真走到 PyTorch 多保真神经网络训练的最小完整工程。工程实现论文 **Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network** 中的第一副天线（CPW-fed elliptical wideband monopole, Antenna 1），同时保留原来的 FakeSimulator 示例。
 
 ## 当前已实现
 
 - Windows 可视化控制台：设置 LF/HF/测试样本数、参数范围、频段、输出目录和传输方式。
-- LHS 设计采样，论文变量范围 `W=5-10 mm`、`L=28-50 mm`。
-- CST 2025 自动创建 CPW 馈电槽偶极子，配置材料、端口、边界、网格和时域求解器。
+- 配置驱动的天线配方：设计变量、材料、几何体、布尔开槽、边界和端口不再写死在 Python 中。
+- 变量数量与名称自动贯穿 LHS、CST 任务、CSV 数据协议、MFSNN 训练和模型预测。
+- 版本兼容检查与参数选择页：从论文参数中勾选设计变量并自由设置范围。
+- CST 预览确认门禁：未人工确认，或确认后配置发生变化时，禁止启动批量仿真。
+- LHS 设计采样，论文变量范围 `Rx,Ry=5-15.5 mm`、`Gx,Gy=6-11 mm`。
+- CST 2025 自动创建椭圆辐射贴片、中心 CPW 馈线和两侧倒角地，配置材料、端口、边界、网格和时域求解器。
 - LF/HF 分级：不同网格密度、稳态阈值和材料损耗。
 - 每个样本独立保存，支持断点续跑；导出 Touchstone 和标准 CSV。
 - 数据包带 SHA-256 校验，可复制到共享目录或通过 SCP 上传 Linux。
@@ -18,6 +22,8 @@
 
 ```text
 configs/                    仿真与训练配置
+configs/antennas/           从论文整理出的可复用天线配方
+docs/                       配方格式与扩展说明
 windows_cst_runner/         Windows/CST 自动化、GUI、传输
 linux_mfsnn_trainer/        Linux 训练、导入和预测
 shared/                     跨系统配置与数据协议
@@ -30,32 +36,40 @@ linux_train.py              Linux 命令行入口
 train.py                    原 FakeSimulator 最小示例
 ```
 
-运行数据默认写入 `runs/`，该目录不会提交 Git。每次 CST 任务产生：
+首次启动必须选择一个工作目录，建议放在 D 盘或其他数据盘。程序不会再把配置、CST 工程和结果默认写入项目所在的 C 盘。工作目录结构为：
 
 ```text
-runs/antenna1_smoke/
-├── manifest.csv
-├── campaign.json
-├── config.snapshot.json
-├── raw/<task_id>/
+<用户选择的工作目录>/
+├── configs/
+│   ├── active_experiment.json
+│   ├── config.snapshot.json
+│   ├── model_approval.json
+│   └── antennas/<天线配方>.json
+├── cst/jobs/<task_id>/
 │   ├── job.json
 │   ├── status.json
 │   ├── model.cst
 │   ├── s11.s1p
 │   └── s11.csv
-├── datasets/
+├── data/campaign/
+│   ├── manifest.csv
+│   └── campaign.json
+├── data/datasets/
 │   ├── lf_dataset.csv
 │   ├── hf_dataset.csv
 │   └── test_dataset.csv
-├── packages/
-└── training_outputs/
+├── data/packages/
+├── training/outputs/
+└── logs/
 ```
 
 ## 论文天线与建模说明
 
-论文给出的固定值：CPW 中心线宽 `w=0.5 mm`、间隙 `s=4.0 mm`、基板厚度 `h=1.6 mm`、介电常数 `εr=4.4`、频段 `2.0-2.7 GHz`。图中的 `L` 是左右槽臂各自的长度，而不是整个槽的总长。
+论文给出的固定值为：基板 `W=31 mm`、`L=44.3 mm`、`h=1.6 mm`、`εr=4.2`，馈线 `w0=1.6 mm`，倒角 `H1=7 mm`、`w1=3 mm`，频段 `2-10 GHz`。`Rx`、`Ry` 按 Fig. 2 的尺寸箭头解释为椭圆的完整水平轴与垂直轴。
 
-论文声明使用无限地板，但没有给出可直接复现的有限基板尺寸、端口参考面和完整材料牌号。因此本工程采用可配置的有限 FR-4 基板（默认 `130 x 80 mm`），保存所有近似参数。正式研究时应先用少量样本对照论文趋势或实测结果，再固定配置批量生成数据。
+论文只标出了 CPW 间隙 `g`，未报告具体数值；配方把 `g=0.3 mm` 明确记录为可修改的工程假设。铜厚、介质损耗与端口范围同样保留为假设项，批量计算前应先检查预览模型并用少量 pilot 样本校准。
+
+第一副天线的完整结构配方在 `configs/antennas/paper_2024_antenna1_wideband_monopole.json`。以后从其他论文新增天线时，优先新增配方而不是修改 CST worker。配方支持任意数量的设计变量，以及长方体、z 轴圆柱、任意平面多边形、椭圆、实体布尔运算、介质、开放边界和波导端口。详细格式与能力边界见 `docs/antenna_recipe_schema.md`。
 
 ## Windows：图形界面运行 CST
 
@@ -69,31 +83,37 @@ python -m venv .venv
 
 界面建议操作顺序：
 
-1. 选择 `configs/antenna1_smoke.json`。
-2. 点击“环境检查”。
-3. 点击“生成任务”。
-4. 点击“构建单个模型”，在 CST 中人工确认几何和端口。
-5. 点击“开始/续跑仿真”。
-6. 在“数据预览”页检查 Re(S11) 和 Im(S11)。
-7. 点击“打包数据”，再按配置选择“传入 Linux”。
+1. 启动时读取 `configs/antenna1_smoke.json`；程序先校验实验配置与天线配方版本。
+2. 在“仿真任务”页点击工作目录右侧的“选择…”，指定 D 盘或其他数据盘目录。程序立即创建标准子目录。
+3. 点击“保存配置”；程序在工作目录的 `configs` 中保存可编辑实验配置和天线配方，程序自带模板保持只读。
+4. 在“论文参数”页勾选参与采样的参数并设置上下界，未勾选项作为固定值。
+5. 点击“环境检查”和“生成任务”。
+6. 点击“构建预览模型”；程序用代表值生成 `.cst` 并暂停批量流程。
+7. 在 CST 中检查几何、材料、端口和边界，确认无误后点击“确认模型正确”。
+8. 点击“开始/续跑仿真”。
+9. 在“数据预览”页检查 Re(S11) 和 Im(S11)，然后打包并传入 Linux。
+
+“打开配置”只能打开实验配置，例如工作目录中的 `configs/active_experiment.json`。`configs/antennas` 下的文件是结构配方，程序会拒绝把它当成实验配置打开，避免覆盖论文原始结构。
 
 “停止”采用安全停止：当前 CST 样本完成后，不再启动下一项，防止留下损坏工程。再次运行会跳过已经具有 `s11.csv` 的任务。
 
 命令行具有相同能力：
 
 ```powershell
-python windows_cli.py doctor  --config configs\antenna1_smoke.json
-python windows_cli.py prepare --config configs\antenna1_smoke.json --fresh
-python windows_cli.py build   --config configs\antenna1_smoke.json
-python windows_cli.py run     --config configs\antenna1_smoke.json
-python windows_cli.py package --config configs\antenna1_smoke.json
-python windows_cli.py transfer --config configs\antenna1_smoke.json
+python windows_cli.py doctor  --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py validate --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py prepare --config D:\MFSNN-Antenna\configs\active_experiment.json --fresh
+python windows_cli.py build   --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py approve --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py run     --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py package --config D:\MFSNN-Antenna\configs\active_experiment.json
+python windows_cli.py transfer --config D:\MFSNN-Antenna\configs\active_experiment.json
 ```
 
 只运行一个真实样本：
 
 ```powershell
-python windows_cli.py run --config configs\antenna1_smoke.json --limit 1
+python windows_cli.py run --config D:\MFSNN-Antenna\configs\active_experiment.json --limit 1
 ```
 
 ## 数据传输
@@ -137,41 +157,41 @@ source .venv-linux/bin/activate
 将 Windows 数据包解压到配置对应的工作目录：
 
 ```bash
-python linux_train.py unpack /data/mfsnn/incoming/antenna1_cpw_slot_paper_*.tar.gz \
-  --config configs/antenna1_paper.json
+python linux_train.py unpack /data/mfsnn/incoming/antenna1_wideband_monopole_paper_*.tar.gz \
+  --config configs/antenna1_paper.json --workspace /data/mfsnn/antenna1
 ```
 
 训练：
 
 ```bash
-python linux_train.py train --config configs/antenna1_paper.json
+python linux_train.py train --config configs/antenna1_paper.json --workspace /data/mfsnn/antenna1
 ```
 
 训练完成后打开：
 
 ```text
-runs/antenna1_paper/training_outputs/report.html
+/data/mfsnn/antenna1/training/outputs/report.html
 ```
 
 其中包含 RMSE、MAE、真实 HF 与 MFSNN 预测曲线、训练历史。模型文件为 `mfsnn_model.pt`。
 
 ## 使用训练模型预测新结构
 
-例如预测 `W=7.5 mm, L=39 mm` 的完整频率曲线：
+例如预测 `Rx=10.25 mm, Ry=10.25 mm, Gx=8.5 mm, Gy=8.5 mm` 的完整频率曲线：
 
 ```bash
 python linux_train.py predict \
-  --model runs/antenna1_paper/training_outputs/mfsnn_model.pt \
-  --W 7.5 --L 39 \
-  --output prediction_W7.5_L39.csv
+  --model /data/mfsnn/antenna1/training/outputs/mfsnn_model.pt \
+  --param Rx=10.25 --param Ry=10.25 --param Gx=8.5 --param Gy=8.5 \
+  --output prediction_antenna1.csv
 ```
 
-输入必须位于训练范围内。当前版本不会把外推结果当作可靠预测。
+`--param` 可重复任意次数，因此其他天线不需要修改预测命令的 Python 代码。输入必须位于训练范围内，程序会拒绝参数缺失、多余参数和越界外推。
 
 ## Smoke 配置与论文规模配置
 
 - `configs/antenna1_smoke.json`：2 LF + 1 HF + 1 test，用于确认软件闭环，不能用于论文结论。
-- `configs/antenna1_paper.json`：124 LF + 14 HF + 100 test；训练几何使用 10 个均匀频点，测试曲线使用 71 个频点。
+- `configs/antenna1_paper.json`：200 LF + 20 HF + 100 test；每个训练结构使用 50 个频点，测试曲线使用 121 个频点。
 
 建议先完成 smoke，再估算整批 CST 时间和磁盘空间。论文中的 5000/130000 网格数是参考目标，实际网格数会受 CST 2025 版本、有限地板、端口与自动网格策略影响。
 
@@ -183,7 +203,7 @@ python linux_train.py predict \
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证。
+输出位于 `dist\MFSNN-CST-Desktop-v2.1.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证。
 
 ## 测试
 
