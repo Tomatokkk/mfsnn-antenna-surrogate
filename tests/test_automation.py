@@ -60,6 +60,24 @@ class TestCampaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_campaign(config, overwrite=False)
 
+    def test_changed_fidelity_requires_new_task_ids_and_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/fidelity_change"}}),
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            original = build_campaign(config)
+            config["fidelity"]["lf"]["lines_per_wavelength"] += 1
+            with self.assertRaisesRegex(ValueError, "保真度"):
+                build_campaign(config, overwrite=False)
+            regenerated = build_campaign(config, overwrite=True)
+            self.assertNotEqual(original.task_id.iloc[0], regenerated.task_id.iloc[0])
+
 
 class TestTouchstoneContract(unittest.TestCase):
     def test_ri_touchstone_is_converted_to_training_csv(self):

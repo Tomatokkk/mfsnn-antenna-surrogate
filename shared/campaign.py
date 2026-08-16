@@ -32,6 +32,9 @@ def _campaign_fingerprint(config: Mapping[str, Any]) -> str:
         "seed": int(config["project"]["seed"]),
         "variables": variable_bounds(config),
         "sampling": config["sampling"],
+        "antenna": config["antenna"],
+        "frequency": config["frequency"],
+        "fidelity": config["fidelity"],
     }
     return _stable_id(payload)
 
@@ -48,7 +51,7 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
         with campaign_path.open("r", encoding="utf-8") as handle:
             metadata = json.load(handle)
         if metadata.get("campaign_fingerprint") != _campaign_fingerprint(config):
-            raise ValueError("设计变量、范围或采样设置已变化，请重新点击“生成任务”")
+            raise ValueError("天线、频段、保真度或采样设置已变化，请重新点击“生成任务”")
         return pd.read_csv(manifest_path)
 
     bounds = variable_bounds(config)
@@ -73,7 +76,9 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
                 {
                     **payload,
                     "split": split,
-                    "task_id": _stable_id(payload),
+                    "task_id": _stable_id(
+                        {"campaign": _campaign_fingerprint(config), **payload}
+                    ),
                     "status": "pending",
                     "error": "",
                     "elapsed_seconds": "",
