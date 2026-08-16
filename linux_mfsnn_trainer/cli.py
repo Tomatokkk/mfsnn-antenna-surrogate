@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import tarfile
+import json
 from pathlib import Path
 
 from shared.config import load_config, workspace_path
@@ -69,6 +69,8 @@ def main(argv=None):
     predict_parser.add_argument("--W", type=float, help="legacy shortcut for Antenna 1")
     predict_parser.add_argument("--L", type=float, help="legacy shortcut for Antenna 1")
     predict_parser.add_argument("--output", default="prediction.csv")
+    inspect_parser = subparsers.add_parser("inspect-model")
+    inspect_parser.add_argument("--model", required=True)
     args = parser.parse_args(argv)
     if args.command == "train":
         config = load_config(args.config)
@@ -84,6 +86,10 @@ def main(argv=None):
         parameters = _prediction_parameters(args.param, args.W, args.L)
         frame = predict_curve(args.model, parameters, args.output)
         print(f"Saved {len(frame)} predicted frequency points to {args.output}")
+    elif args.command == "inspect-model":
+        from .pipeline import inspect_model_checkpoint
+
+        print(json.dumps(inspect_model_checkpoint(args.model), ensure_ascii=False))
     return 0
 
 

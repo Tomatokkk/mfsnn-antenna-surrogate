@@ -399,6 +399,8 @@ def workspace_layout(config: Mapping[str, Any]) -> Dict[str, Path]:
         "cst_jobs": root / "cst" / "jobs",
         "datasets": root / "data" / "datasets",
         "calibration": root / "data" / "calibration",
+        "predictions": root / "data" / "predictions",
+        "validation": root / "data" / "validation",
         "packages": root / "data" / "packages",
         "training": root / "training" / "outputs",
         "logs": root / "logs",

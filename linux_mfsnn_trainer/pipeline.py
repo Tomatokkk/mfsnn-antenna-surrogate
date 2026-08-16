@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 from typing import Mapping, Union
 
@@ -28,6 +29,47 @@ from shared.config import initialize_workspace, variable_names
 # itself derives these columns from the selected antenna recipe.
 INPUT_COLUMNS = ["Rx", "Ry", "Gx", "Gy", "frequency"]
 TARGET_COLUMNS = ["ReS11", "ImS11"]
+
+
+def inspect_model_checkpoint(checkpoint_path: Union[str, Path]) -> dict:
+    """Return JSON-safe model metadata without constructing the network."""
+    source = Path(checkpoint_path).expanduser().resolve()
+    if not source.exists():
+        raise FileNotFoundError(f"Model checkpoint not found: {source}")
+    checkpoint = torch.load(source, map_location="cpu", weights_only=False)
+    required = {
+        "model_state_dict",
+        "input_scaler",
+        "hf_target_scaler",
+        "input_columns",
+        "frequency",
+        "antenna",
+    }
+    missing = required.difference(checkpoint)
+    if missing:
+        raise ValueError(f"Invalid MFSNN checkpoint; missing keys: {sorted(missing)}")
+    design_columns = [name for name in checkpoint["input_columns"] if name != "frequency"]
+    bounds = {}
+    for name in design_columns:
+        supplied = checkpoint["antenna"].get("variables", {}).get(name)
+        limits = supplied.get("bounds") if isinstance(supplied, Mapping) else supplied
+        if limits:
+            bounds[name] = [float(limits[0]), float(limits[1])]
+    antenna_payload = json.dumps(
+        checkpoint["antenna"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return {
+        "schema_version": 1,
+        "model_path": str(source),
+        "design_columns": design_columns,
+        "input_columns": list(checkpoint["input_columns"]),
+        "target_columns": list(checkpoint.get("target_columns", TARGET_COLUMNS)),
+        "bounds": bounds,
+        "frequency": dict(checkpoint["frequency"]),
+        "lf_hidden": list(checkpoint["lf_hidden"]),
+        "hf_hidden": list(checkpoint["hf_hidden"]),
+        "antenna_fingerprint": hashlib.sha256(antenna_payload).hexdigest(),
+    }
 
 
 def _split_designs(frame: pd.DataFrame, validation_fraction: float, seed: int):

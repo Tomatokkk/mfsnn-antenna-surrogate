@@ -16,7 +16,13 @@ from typing import Callable, Dict, Mapping, Optional, Union
 import pandas as pd
 
 from shared.campaign import build_campaign, combine_results
-from shared.config import initialize_workspace, parameter_catalog, variable_names, workspace_path
+from shared.config import (
+    initialize_workspace,
+    parameter_catalog,
+    variable_bounds,
+    variable_names,
+    workspace_path,
+)
 from .cst_worker import validate_antenna_recipe
 
 
@@ -371,6 +377,64 @@ class CampaignController:
             )
         )
         return report
+
+    def validate_prediction(
+        self, parameters: Mapping[str, float], force: bool = False
+    ) -> Dict[str, object]:
+        """Run one reusable HF CST job for a model-predicted design."""
+        self.doctor()
+        self.require_model_approval()
+        expected = variable_names(self.config)
+        missing = [name for name in expected if name not in parameters]
+        extra = [name for name in parameters if name not in expected]
+        if missing or extra:
+            raise ValueError(f"CST 验证参数不匹配；缺少={missing}，多余={extra}")
+        bounds = variable_bounds(self.config)
+        design = {}
+        for name in expected:
+            value = float(parameters[name])
+            lower, upper = bounds[name]
+            if not lower <= value <= upper:
+                raise ValueError(f"{name}={value:g} 超出当前仿真范围 [{lower:g}, {upper:g}]")
+            design[name] = value
+        payload = {
+            "antenna": self.config["antenna"],
+            "frequency": self.config["frequency"],
+            "hf_mesh": self.config["fidelity"]["hf"],
+            "design": design,
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        token = hashlib.sha256(encoded).hexdigest()[:16]
+        task = {
+            "task_id": f"prediction_hf_{token}",
+            "design_id": f"prediction_{token[:8]}",
+            "fidelity": "hf",
+            "split": "prediction_validation",
+            **design,
+        }
+        output_dir = self.layout["cst_jobs"] / str(task["task_id"])
+        result_path = output_dir / "s11.csv"
+        status_path = output_dir / "status.json"
+        status = None
+        if not force and result_path.exists() and status_path.exists():
+            with status_path.open("r", encoding="utf-8") as handle:
+                previous = json.load(handle)
+            if previous.get("status") == "completed":
+                status = previous
+                self.log_callback(f"复用已有 HF 验证结果：{result_path}")
+        if status is None:
+            status = self._run_one(task)
+        if status.get("status") != "completed" or not result_path.exists():
+            raise RuntimeError(status.get("error", "HF CST prediction validation failed"))
+        return {
+            **status,
+            "task_id": task["task_id"],
+            "design_id": task["design_id"],
+            "parameters": design,
+            "s11_csv": str(result_path.resolve()),
+        }
 
     def _job(self, task: Mapping) -> Dict:
         design = {name: float(task[name]) for name in variable_names(self.config)}

@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import torch
 
-from linux_mfsnn_trainer.pipeline import INPUT_COLUMNS
+from linux_mfsnn_trainer.pipeline import INPUT_COLUMNS, inspect_model_checkpoint
 from mfsnn.models import MFSNN
 from shared.campaign import build_campaign
 from shared.config import (
@@ -20,6 +20,11 @@ from shared.config import (
 )
 from windows_cst_runner.controller import CampaignController, evaluate_fidelity_pair
 from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _mesh_history, _parse_touchstone
+from windows_cst_runner.wsl_predictor import (
+    compare_prediction_to_cst,
+    unc_model_path_to_linux,
+    validate_model_parameters,
+)
 
 
 class TestCampaign(unittest.TestCase):
@@ -159,7 +164,7 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
             loaded = load_config(target)
             self.assertEqual(variable_names(loaded), ["Rx", "Ry", "Gx", "Gy"])
             layout = workspace_layout(loaded)
-            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "packages", "training", "logs"):
+            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "predictions", "validation", "packages", "training", "logs"):
                 self.assertTrue(layout[name].is_dir(), name)
             experiment = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(
@@ -319,6 +324,62 @@ class TestPaperInputShape(unittest.TestCase):
     def test_model_accepts_four_geometry_variables_and_frequency(self):
         model = MFSNN(input_dim=len(INPUT_COLUMNS))
         self.assertEqual(tuple(model(torch.zeros(5, 5)).shape), (5, 2))
+
+
+class TestWSLModelPrediction(unittest.TestCase):
+    def test_model_metadata_and_parameter_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.pt"
+            model = MFSNN(input_dim=5)
+            antenna = DEFAULT_CONFIG["antenna"]
+            checkpoint = {
+                "model_state_dict": model.state_dict(),
+                "input_scaler": {"mean": [0] * 5, "scale": [1] * 5},
+                "hf_target_scaler": {"mean": [0, 0], "scale": [1, 1]},
+                "input_columns": ["Rx", "Ry", "Gx", "Gy", "frequency"],
+                "target_columns": ["ReS11", "ImS11"],
+                "lf_hidden": [64, 64, 32],
+                "hf_hidden": [64, 32],
+                "frequency": DEFAULT_CONFIG["frequency"],
+                "antenna": antenna,
+            }
+            torch.save(checkpoint, path)
+            metadata = inspect_model_checkpoint(path)
+            self.assertEqual(metadata["design_columns"], ["Rx", "Ry", "Gx", "Gy"])
+            values = validate_model_parameters(
+                metadata, {"Rx": 10, "Ry": 10, "Gx": 8, "Gy": 8}
+            )
+            self.assertEqual(values["Rx"], 10.0)
+            with self.assertRaisesRegex(ValueError, "禁止外推"):
+                validate_model_parameters(
+                    metadata, {"Rx": 16, "Ry": 10, "Gx": 8, "Gy": 8}
+                )
+
+    def test_prediction_and_cst_curves_are_aligned_and_scored(self):
+        prediction = pd.DataFrame(
+            {
+                "frequency": [2.0, 3.0, 4.0],
+                "PredReS11": [-0.5, -0.3, -0.1],
+                "PredImS11": [0.2, 0.1, 0.0],
+            }
+        )
+        cst = pd.DataFrame(
+            {
+                "frequency": [2.0, 2.5, 3.0, 3.5, 4.0],
+                "ReS11": [-0.5, -0.4, -0.3, -0.2, -0.1],
+                "ImS11": [0.2, 0.15, 0.1, 0.05, 0.0],
+            }
+        )
+        combined, metrics = compare_prediction_to_cst(prediction, cst)
+        self.assertEqual(len(combined), 3)
+        self.assertAlmostEqual(metrics["rmse"], 0.0)
+        self.assertAlmostEqual(metrics["mae"], 0.0)
+
+    def test_wsl_unc_model_path_is_converted(self):
+        value = unc_model_path_to_linux(
+            r"\\wsl.localhost\CentOS8\home\pota\model.pt", "CentOS8"
+        )
+        self.assertEqual(value, "/home/pota/model.pt")
 
 
 if __name__ == "__main__":

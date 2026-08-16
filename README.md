@@ -194,6 +194,24 @@ python linux_train.py predict \
 
 `--param` 可重复任意次数，因此其他天线不需要修改预测命令的 Python 代码。输入必须位于训练范围内，程序会拒绝参数缺失、多余参数和越界外推。
 
+## Windows 界面调用 WSL 模型
+
+v2.3.0 的第 5 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
+
+1. 填写 WSL 发行版（例如 `CentOS8`）、Linux 项目目录和 `.pt` 的 Linux 路径。
+2. 点击“连接并读取模型”，程序会读取训练参数、边界和频率设置。
+3. 输入参数或点击“读取论文参数页数值”，再点击“生成 MFSNN 预测”。越界值会被拒绝，不允许外推。
+4. 点击“运行 HF CST 并对比”，程序会使用同一组参数在 Windows CST 中运行一次 HF 仿真，并叠加显示 Re(S11)、Im(S11) 和 |S11| dB 曲线。
+
+预测 CSV/PNG 保存在工作目录的 `data/predictions`；CST 对比 CSV、PNG 和 `metrics.json` 保存在 `data/validation/<task_id>`。相同配置和参数的 HF CST 结果会复用，避免重复求解。
+
+Linux 项目目录必须已经安装 `.venv-linux`，并且代码版本包含 `inspect-model` 命令。更新项目后可执行：
+
+```bash
+cd /home/pota/mfsnn-antenna-surrogate
+git pull --ff-only
+```
+
 ## Smoke 配置与论文规模配置
 
 - `configs/antenna1_smoke.json`：2 LF + 1 HF + 1 test，用于确认软件闭环，不能用于论文结论。
@@ -209,7 +227,7 @@ python linux_train.py predict \
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.2.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证。
+输出位于 `dist\MFSNN-CST-Desktop-v2.3.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中现有的 PyTorch 环境完成。
 
 ## 测试
 

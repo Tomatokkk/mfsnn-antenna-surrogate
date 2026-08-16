@@ -23,6 +23,13 @@ from shared.config import (
     workspace_path,
 )
 from .controller import CampaignController
+from .wsl_predictor import (
+    WSLModelPredictor,
+    compare_prediction_to_cst,
+    unc_model_path_to_linux,
+    validate_model_config,
+    validate_model_parameters,
+)
 
 
 class CSTCampaignApp(tk.Tk):
@@ -35,6 +42,7 @@ class CSTCampaignApp(tk.Tk):
             os.environ.get("LOCALAPPDATA", str(Path.home()))
         ) / "MFSNN-CST-Desktop" / "settings.json"
         settings = self._read_settings()
+        self.app_settings = settings
         remembered = Path(str(settings.get("last_config", ""))).expanduser()
         remembered_valid = prompt_on_start and remembered.is_file()
         self.config_path = (remembered if remembered_valid else Path(config_path)).resolve()
@@ -48,6 +56,12 @@ class CSTCampaignApp(tk.Tk):
         self.worker_thread = None
         self.variables = {}
         self.parameter_rows = {}
+        self.model_predictor = None
+        self.model_metadata = None
+        self.prediction_inputs = {}
+        self.prediction_frame = None
+        self.prediction_parameters = None
+        self.prediction_output_path = None
         self._configure_style()
         self._build_ui()
         self._load_into_form()
@@ -78,14 +92,17 @@ class CSTCampaignApp(tk.Tk):
         simulation = ttk.Frame(notebook, padding=12)
         results = ttk.Frame(notebook, padding=12)
         fidelity = ttk.Frame(notebook, padding=12)
+        prediction = ttk.Frame(notebook, padding=12)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
         notebook.add(results, text="3. 数据预览")
         notebook.add(fidelity, text="4. 保真度设置")
+        notebook.add(prediction, text="5. 模型预测与 CST 对比")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
         self._build_results_tab(results)
         self._build_fidelity_tab(fidelity)
+        self._build_prediction_tab(prediction)
 
     def _field(self, parent, row, label, key, width=16):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
@@ -307,6 +324,80 @@ class CSTCampaignApp(tk.Tk):
             wraplength=900,
         ).pack(anchor="w", pady=(16, 0))
 
+    def _build_prediction_tab(self, parent):
+        connection = ttk.LabelFrame(
+            parent, text="WSL 模型后端", style="Section.TLabelframe", padding=10
+        )
+        connection.pack(fill="x", pady=(0, 8))
+        fields = (
+            ("WSL 发行版", "wsl_distribution"),
+            ("Linux 项目目录", "wsl_project_dir"),
+            ("Linux .pt 模型路径", "wsl_model_path"),
+        )
+        for row, (label, key) in enumerate(fields):
+            self._field(connection, row, label, key, width=62)
+        ttk.Button(connection, text="浏览 WSL 模型…", command=self._browse_wsl_model).grid(
+            row=2, column=2, padx=(8, 0), pady=4
+        )
+        ttk.Button(
+            connection,
+            text="连接并读取模型",
+            command=self._load_wsl_model,
+            style="Accent.TButton",
+        ).grid(row=0, column=2, rowspan=2, padx=(8, 0), pady=4, sticky="nsew")
+        connection.columnconfigure(1, weight=1)
+        self.prediction_model_summary = ttk.Label(
+            connection,
+            text="模型尚未连接。Windows 将调用 WSL 中现有的 PyTorch 环境，不复制模型。",
+            foreground="#52606d",
+        )
+        self.prediction_model_summary.grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(8, 0)
+        )
+
+        middle = ttk.Frame(parent)
+        middle.pack(fill="x", pady=(0, 8))
+        inputs = ttk.LabelFrame(
+            middle, text="模型输入参数", style="Section.TLabelframe", padding=10
+        )
+        inputs.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        self.prediction_inputs_frame = ttk.Frame(inputs)
+        self.prediction_inputs_frame.pack(fill="x")
+        ttk.Label(
+            self.prediction_inputs_frame,
+            text="连接模型后将自动显示训练时使用的参数和允许范围。",
+            foreground="#52606d",
+        ).pack(anchor="w")
+
+        actions = ttk.LabelFrame(
+            middle, text="预测与验证", style="Section.TLabelframe", padding=10
+        )
+        actions.pack(side="left", fill="y", padx=(6, 0))
+        self.sync_prediction_button = ttk.Button(
+            actions, text="读取论文参数页数值", command=self._sync_prediction_inputs, state="disabled"
+        )
+        self.sync_prediction_button.pack(fill="x", pady=3)
+        self.run_prediction_button = ttk.Button(
+            actions, text="生成 MFSNN 预测", command=self._run_wsl_prediction, state="disabled",
+            style="Accent.TButton",
+        )
+        self.run_prediction_button.pack(fill="x", pady=3)
+        self.validate_prediction_button = ttk.Button(
+            actions, text="运行 HF CST 并对比", command=self._run_hf_prediction_validation,
+            state="disabled", style="Accent.TButton",
+        )
+        self.validate_prediction_button.pack(fill="x", pady=3)
+        ttk.Button(actions, text="打开结果目录", command=self._open_prediction_directory).pack(
+            fill="x", pady=3
+        )
+
+        self.prediction_result_summary = ttk.Label(
+            parent, text="等待模型预测", foreground="#1261a0"
+        )
+        self.prediction_result_summary.pack(anchor="w", pady=(0, 6))
+        self.prediction_plot_host = ttk.Frame(parent)
+        self.prediction_plot_host.pack(fill="both", expand=True)
+
     def _load_into_form(self):
         c = self.config_data
         values = {
@@ -322,6 +413,14 @@ class CSTCampaignApp(tk.Tk):
             "shared_directory": c["transfer"]["shared_directory"],
             "scp_host": c["transfer"]["scp"]["host"],
             "scp_username": c["transfer"]["scp"]["username"],
+            "wsl_distribution": self.app_settings.get("wsl_distribution", "CentOS8"),
+            "wsl_project_dir": self.app_settings.get(
+                "wsl_project_dir", "/home/pota/mfsnn-antenna-surrogate"
+            ),
+            "wsl_model_path": self.app_settings.get(
+                "wsl_model_path",
+                "/home/pota/mfsnn-data/ann_cpw/training/outputs/mfsnn_model.pt",
+            ),
         }
         for fidelity in ("lf", "hf"):
             mesh = c["fidelity"][fidelity]
@@ -402,6 +501,9 @@ class CSTCampaignApp(tk.Tk):
                 return
             self.config_path = Path(path)
             self.config_data = loaded
+            self.model_predictor = None
+            self.model_metadata = None
+            self.prediction_frame = None
             self._write_settings(self.config_path, loaded["project"].get("workspace", ""))
             for child in self.winfo_children():
                 child.destroy()
@@ -447,6 +549,180 @@ class CSTCampaignApp(tk.Tk):
                 "请选择一个工作目录。程序会把配置、CST 工程、仿真数据和训练成果放在该目录的子目录中。",
             )
             self._choose_workspace()
+
+    def _browse_wsl_model(self):
+        distribution = self.variables["wsl_distribution"].get().strip() or "CentOS8"
+        initial = f"\\\\wsl.localhost\\{distribution}\\home"
+        path = filedialog.askopenfilename(
+            title="选择 WSL 中的 MFSNN 模型",
+            initialdir=initial,
+            filetypes=[("PyTorch 模型", "*.pt"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        linux_path = unc_model_path_to_linux(path, distribution)
+        if not linux_path:
+            messagebox.showerror(
+                "模型路径无法转换",
+                "请选择 \\\\wsl.localhost\\发行版\\... 或 \\\\wsl$\\发行版\\... 下的模型。",
+            )
+            return
+        self.variables["wsl_model_path"].set(linux_path)
+
+    def _load_wsl_model(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请等待当前操作结束。")
+            return
+        try:
+            predictor = WSLModelPredictor(
+                self.variables["wsl_distribution"].get(),
+                self.variables["wsl_project_dir"].get(),
+                self.variables["wsl_model_path"].get(),
+            )
+        except Exception as error:
+            messagebox.showerror("模型配置错误", str(error))
+            return
+        self.prediction_model_summary.configure(text="正在连接 WSL 并读取模型信息…")
+        self.worker_thread = threading.Thread(
+            target=self._work_load_wsl_model, args=(predictor,), daemon=True
+        )
+        self.worker_thread.start()
+
+    def _work_load_wsl_model(self, predictor):
+        try:
+            self.events.put(("wsl_model_loaded", predictor, predictor.inspect_model()))
+        except Exception:
+            self.events.put(("error", traceback.format_exc()))
+
+    def _render_prediction_inputs(self):
+        for child in self.prediction_inputs_frame.winfo_children():
+            child.destroy()
+        self.prediction_inputs = {}
+        headers = ("参数", "输入值", "模型训练范围")
+        for column, label in enumerate(headers):
+            ttk.Label(
+                self.prediction_inputs_frame,
+                text=label,
+                font=("Microsoft YaHei UI", 9, "bold"),
+            ).grid(row=0, column=column, sticky="w", padx=6, pady=(0, 6))
+        for row, name in enumerate(self.model_metadata["design_columns"], start=1):
+            value = tk.StringVar()
+            self.prediction_inputs[name] = value
+            ttk.Label(self.prediction_inputs_frame, text=name).grid(
+                row=row, column=0, sticky="w", padx=6, pady=3
+            )
+            ttk.Entry(self.prediction_inputs_frame, textvariable=value, width=18).grid(
+                row=row, column=1, sticky="ew", padx=6, pady=3
+            )
+            limits = self.model_metadata.get("bounds", {}).get(name)
+            text = "未记录" if not limits else f"[{limits[0]:g}, {limits[1]:g}]"
+            ttk.Label(self.prediction_inputs_frame, text=text, foreground="#52606d").grid(
+                row=row, column=2, sticky="w", padx=6, pady=3
+            )
+        self.prediction_inputs_frame.columnconfigure(1, weight=1)
+        self._sync_prediction_inputs(show_error=False)
+
+    def _sync_prediction_inputs(self, show_error=True):
+        if not self.model_metadata:
+            return
+        selected = [
+            name for name, row in self.parameter_rows.items() if row["selected"].get()
+        ]
+        expected = list(self.model_metadata["design_columns"])
+        if selected != expected:
+            if show_error:
+                messagebox.showerror(
+                    "参数不兼容", f"模型需要 {expected}，论文参数页当前选择 {selected}"
+                )
+            return
+        for name in expected:
+            self.prediction_inputs[name].set(self.parameter_rows[name]["value"].get())
+
+    def _collect_prediction_parameters(self):
+        if not self.model_metadata:
+            raise RuntimeError("请先连接并读取模型")
+        values = {}
+        for name, variable in self.prediction_inputs.items():
+            raw = variable.get().strip()
+            if not raw:
+                raise ValueError(f"请输入参数 {name}")
+            values[name] = float(raw)
+        return validate_model_parameters(self.model_metadata, values)
+
+    def _run_wsl_prediction(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请等待当前操作结束。")
+            return
+        if not self.model_predictor or not self.model_metadata:
+            messagebox.showerror("尚未连接模型", "请先点击“连接并读取模型”。")
+            return
+        if not self._save_form():
+            return
+        try:
+            validate_model_config(self.model_metadata, self.config_data)
+            parameters = self._collect_prediction_parameters()
+            output_dir = workspace_layout(self.config_data)["predictions"]
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output_path = output_dir / f"prediction_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+        except Exception as error:
+            messagebox.showerror("无法预测", str(error))
+            return
+        self.prediction_result_summary.configure(text="正在调用 WSL 模型预测…")
+        self.worker_thread = threading.Thread(
+            target=self._work_wsl_prediction,
+            args=(parameters, output_path),
+            daemon=True,
+        )
+        self.worker_thread.start()
+
+    def _work_wsl_prediction(self, parameters, output_path):
+        try:
+            frame = self.model_predictor.predict(parameters, output_path)
+            self.events.put(("prediction_ready", frame, parameters, output_path))
+        except Exception:
+            self.events.put(("error", traceback.format_exc()))
+
+    def _run_hf_prediction_validation(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请等待当前操作结束。")
+            return
+        if self.prediction_frame is None or not self.prediction_parameters:
+            messagebox.showerror("尚无预测", "请先生成一次 MFSNN 预测。")
+            return
+        if not self._save_form():
+            return
+        try:
+            validate_model_config(self.model_metadata, self.config_data)
+            self.controller = CampaignController(
+                self.config_data,
+                progress_callback=lambda message, current, total: self.events.put(
+                    ("progress", message, current, total)
+                ),
+                log_callback=lambda message: self.events.put(("log", message)),
+            )
+        except Exception as error:
+            messagebox.showerror("无法启动 CST 验证", str(error))
+            return
+        self.prediction_result_summary.configure(text="正在运行同参数 HF CST 验证…")
+        self.worker_thread = threading.Thread(
+            target=self._work_hf_prediction_validation, daemon=True
+        )
+        self.worker_thread.start()
+
+    def _work_hf_prediction_validation(self):
+        try:
+            result = self.controller.validate_prediction(self.prediction_parameters)
+            self.events.put(("prediction_validation_ready", result))
+        except Exception:
+            self.events.put(("error", traceback.format_exc()))
+
+    def _open_prediction_directory(self):
+        try:
+            target = workspace_layout(self.config_data)["predictions"]
+            target.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(target))
+        except Exception as error:
+            messagebox.showerror("无法打开目录", str(error))
 
     def _start(self, operation):
         if self.worker_thread and self.worker_thread.is_alive():
@@ -510,6 +786,47 @@ class CSTCampaignApp(tk.Tk):
                     logs.append(str(event[1]))
                 elif event[0] == "progress":
                     latest_progress = event
+                elif event[0] == "wsl_model_loaded":
+                    self.model_predictor = event[1]
+                    self.model_metadata = event[2]
+                    self._render_prediction_inputs()
+                    self.sync_prediction_button.configure(state="normal")
+                    self.run_prediction_button.configure(state="normal")
+                    names = ", ".join(self.model_metadata["design_columns"])
+                    frequency = self.model_metadata["frequency"]
+                    self.prediction_model_summary.configure(
+                        text=(
+                            f"已连接：{names} · {frequency['start_ghz']:g}–"
+                            f"{frequency['stop_ghz']:g} GHz · "
+                            f"{frequency['export_points']} 频点"
+                        ),
+                        foreground="#1261a0",
+                    )
+                    self._write_settings(
+                        self.config_path, self.variables["workspace"].get().strip()
+                    )
+                    self._append_log(
+                        f"WSL 模型已读取：{self.variables['wsl_model_path'].get().strip()}"
+                    )
+                elif event[0] == "prediction_ready":
+                    self.prediction_frame = event[1]
+                    self.prediction_parameters = event[2]
+                    self.prediction_output_path = Path(event[3])
+                    image_path = self.prediction_output_path.with_suffix(".png")
+                    self._plot_model_prediction(self.prediction_frame, None, image_path)
+                    self.validate_prediction_button.configure(state="normal")
+                    self.prediction_result_summary.configure(
+                        text=f"预测完成 · {len(self.prediction_frame)} 频点 · {self.prediction_output_path}"
+                    )
+                    self._append_log(f"MFSNN 预测：{self.prediction_output_path}")
+                elif event[0] == "prediction_validation_ready":
+                    try:
+                        self._finish_prediction_validation(event[1])
+                    except Exception:
+                        detail = traceback.format_exc()
+                        self.prediction_result_summary.configure(text="CST 对比处理失败")
+                        self._append_log(detail)
+                        messagebox.showerror("CST 对比处理失败", detail.splitlines()[-1])
                 elif event[0] == "done":
                     operation = event[1]
                     result = event[2] if len(event) > 2 else None
@@ -586,15 +903,98 @@ class CSTCampaignApp(tk.Tk):
     def _write_settings(self, config_path, workspace):
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {
+            payload = self._read_settings()
+            payload.update({
                 "schema_version": 1,
                 "last_config": str(Path(config_path).resolve()),
                 "last_workspace": str(workspace),
-            }
+            })
+            for key in ("wsl_distribution", "wsl_project_dir", "wsl_model_path"):
+                if key in self.variables:
+                    payload[key] = self.variables[key].get().strip()
             with self.settings_path.open("w", encoding="utf-8") as handle:
                 json.dump(payload, handle, indent=2, ensure_ascii=False)
+            self.app_settings = payload
         except OSError as error:
             self._append_log(f"无法记住启动设置：{error}")
+
+    def _plot_model_prediction(self, prediction, comparison=None, output_path=None):
+        import numpy as np
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from matplotlib.figure import Figure
+
+        frame = prediction.sort_values("frequency")
+        frequency = frame["frequency"].to_numpy(dtype=float)
+        pred_real = frame["PredReS11"].to_numpy(dtype=float)
+        pred_imag = frame["PredImS11"].to_numpy(dtype=float)
+        pred_db = 20.0 * np.log10(np.maximum(np.hypot(pred_real, pred_imag), 1e-12))
+        for child in self.prediction_plot_host.winfo_children():
+            child.destroy()
+        figure = Figure(figsize=(9.5, 6.5), dpi=100)
+        axes = figure.subplots(3, 1, sharex=True)
+        axes[0].plot(frequency, pred_real, "--", color="#1261a0", label="MFSNN")
+        axes[1].plot(frequency, pred_imag, "--", color="#d1495b", label="MFSNN")
+        axes[2].plot(frequency, pred_db, "--", color="#258039", label="MFSNN")
+        if comparison is not None:
+            actual = comparison.sort_values("frequency")
+            axes[0].plot(actual["frequency"], actual["CSTReS11"], color="#111111", label="HF CST")
+            axes[1].plot(actual["frequency"], actual["CSTImS11"], color="#111111", label="HF CST")
+            axes[2].plot(actual["frequency"], actual["CSTAbsS11dB"], color="#111111", label="HF CST")
+        axes[2].axhline(-10.0, color="#777777", linestyle=":", label="-10 dB")
+        for axis, ylabel in zip(axes, ("Re(S11)", "Im(S11)", "|S11| (dB)")):
+            axis.set_ylabel(ylabel)
+            axis.grid(alpha=0.25)
+            axis.legend(loc="best")
+        axes[2].set_xlabel("Frequency (GHz)")
+        parameter_text = ", ".join(
+            f"{name}={value:g}" for name, value in (self.prediction_parameters or {}).items()
+        )
+        figure.suptitle(f"MFSNN prediction{' vs HF CST' if comparison is not None else ''}\n{parameter_text}")
+        figure.tight_layout()
+        if output_path:
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            figure.savefig(output_path, dpi=180, bbox_inches="tight")
+        self.prediction_canvas = FigureCanvasTkAgg(figure, master=self.prediction_plot_host)
+        self.prediction_canvas.draw()
+        self.prediction_canvas.get_tk_widget().pack(fill="both", expand=True)
+
+    def _finish_prediction_validation(self, result):
+        import pandas as pd
+
+        cst_frame = pd.read_csv(result["s11_csv"])
+        comparison, metrics = compare_prediction_to_cst(self.prediction_frame, cst_frame)
+        output_dir = workspace_layout(self.config_data)["validation"] / result["task_id"]
+        output_dir.mkdir(parents=True, exist_ok=True)
+        comparison_path = output_dir / "prediction_vs_cst.csv"
+        metrics_path = output_dir / "metrics.json"
+        image_path = output_dir / "prediction_vs_cst.png"
+        comparison.to_csv(comparison_path, index=False)
+        report = {
+            **metrics,
+            "parameters": self.prediction_parameters,
+            "model_path": self.variables["wsl_model_path"].get().strip(),
+            "prediction_csv": str(self.prediction_output_path),
+            "cst_csv": result["s11_csv"],
+            "cst_project": result.get("project_path"),
+        }
+        with metrics_path.open("w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, ensure_ascii=False)
+        self._plot_model_prediction(self.prediction_frame, comparison, image_path)
+        self.prediction_result_summary.configure(
+            text=(
+                f"HF CST 对比完成 · RMSE={metrics['rmse']:.5f} · "
+                f"MAE={metrics['mae']:.5f} · 谐振误差={metrics['resonance_error_ghz']:.4f} GHz"
+            )
+        )
+        self._append_log(f"预测与 CST 对比报告：{metrics_path}")
+        messagebox.showinfo(
+            "MFSNN 与 HF CST 对比完成",
+            f"RMSE：{metrics['rmse']:.6f}\n"
+            f"MAE：{metrics['mae']:.6f}\n"
+            f"谐振频率误差：{metrics['resonance_error_ghz']:.6f} GHz\n\n"
+            f"-10 dB 最大带宽误差：{metrics['minus10db_bandwidth_error_ghz']:.6f} GHz\n\n"
+            f"结果目录：{output_dir}",
+        )
 
     def _show_simulation_result(self):
         try:
