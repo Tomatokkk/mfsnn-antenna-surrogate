@@ -24,6 +24,7 @@ from shared.config import (
     workspace_path,
 )
 from .controller import CampaignController
+from .tk_performance import debounce_matplotlib_resize
 from .wsl_predictor import (
     WSLModelPredictor,
     compare_prediction_to_cst,
@@ -64,9 +65,12 @@ class CSTCampaignApp(tk.Tk):
         self.prediction_parameters = None
         self.prediction_output_path = None
         self.optimization_tab = None
+        self._window_interaction_active = False
+        self._window_interaction_job = None
         self._configure_style()
         self._build_ui()
         self._load_into_form()
+        self.bind("<Configure>", self._window_configured)
         self.after(100, self._poll_events)
         if prompt_on_start and not remembered_valid:
             self.after(250, self._prompt_config_on_start)
@@ -80,6 +84,23 @@ class CSTCampaignApp(tk.Tk):
         style.configure("Title.TLabel", font=("Microsoft YaHei UI", 18, "bold"))
         style.configure("Section.TLabelframe.Label", font=("Microsoft YaHei UI", 10, "bold"))
         style.configure("Accent.TButton", font=("Microsoft YaHei UI", 10, "bold"))
+
+    def _window_configured(self, event):
+        """Prioritize native move/resize messages over background GUI updates."""
+
+        if event.widget is not self:
+            return
+        self._window_interaction_active = True
+        if self._window_interaction_job is not None:
+            try:
+                self.after_cancel(self._window_interaction_job)
+            except tk.TclError:
+                pass
+        self._window_interaction_job = self.after(180, self._window_interaction_finished)
+
+    def _window_interaction_finished(self):
+        self._window_interaction_job = None
+        self._window_interaction_active = False
 
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
@@ -785,8 +806,15 @@ class CSTCampaignApp(tk.Tk):
             self.status_label.configure(text="正在停止…")
 
     def _poll_events(self):
+        # Moving/resizing the native window must win over non-critical progress
+        # updates. Worker events remain safely queued and are handled at rest.
+        if self._window_interaction_active:
+            self.after(90, self._poll_events)
+            return
         logs = []
+        optimization_logs = []
         latest_progress = None
+        latest_optimization_progress = None
         deadline = time.perf_counter() + 0.012
         processed = 0
         try:
@@ -823,7 +851,20 @@ class CSTCampaignApp(tk.Tk):
                         self.optimization_tab.model_loaded(self.model_metadata)
                 elif event[0] == "optimization":
                     if self.optimization_tab:
-                        self.optimization_tab.handle_event(event[1], event[2])
+                        if event[1] == "log":
+                            optimization_logs.append(str(event[2]))
+                        elif event[1] == "progress":
+                            latest_optimization_progress = event[2]
+                        else:
+                            if optimization_logs:
+                                self.optimization_tab.append_log_batch(optimization_logs)
+                                optimization_logs.clear()
+                            if latest_optimization_progress is not None:
+                                self.optimization_tab.handle_event(
+                                    "progress", latest_optimization_progress
+                                )
+                                latest_optimization_progress = None
+                            self.optimization_tab.handle_event(event[1], event[2])
                 elif event[0] == "prediction_ready":
                     self.prediction_frame = event[1]
                     self.prediction_parameters = event[2]
@@ -893,10 +934,14 @@ class CSTCampaignApp(tk.Tk):
             pass
         if logs:
             self._append_log("\n".join(logs))
+        if optimization_logs and self.optimization_tab:
+            self.optimization_tab.append_log_batch(optimization_logs)
         if latest_progress:
             _, message, current, total = latest_progress
             self.progress.configure(maximum=total, value=current)
             self.status_label.configure(text=f"{message} · {current}/{total}")
+        if latest_optimization_progress and self.optimization_tab:
+            self.optimization_tab.handle_event("progress", latest_optimization_progress)
         self.after(60 if not self.events.empty() else 180, self._poll_events)
 
     def _append_log(self, message):
@@ -976,6 +1021,7 @@ class CSTCampaignApp(tk.Tk):
             Path(output_path).parent.mkdir(parents=True, exist_ok=True)
             figure.savefig(output_path, dpi=180, bbox_inches="tight")
         self.prediction_canvas = FigureCanvasTkAgg(figure, master=self.prediction_plot_host)
+        debounce_matplotlib_resize(self.prediction_canvas)
         self.prediction_canvas.draw()
         self.prediction_canvas.get_tk_widget().pack(fill="both", expand=True)
 
@@ -1043,6 +1089,7 @@ class CSTCampaignApp(tk.Tk):
             figure.suptitle(f"{design_id} · {source.name}")
             figure.tight_layout()
             canvas = FigureCanvasTkAgg(figure, master=self.plot_host)
+            debounce_matplotlib_resize(canvas)
             canvas.draw()
             canvas.get_tk_widget().pack(fill="both", expand=True)
             self.result_summary.configure(text=f"{source.name} · {len(curve)} 个频点")

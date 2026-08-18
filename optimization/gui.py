@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from windows_cst_runner.controller import CampaignController
+from windows_cst_runner.tk_performance import debounce_matplotlib_resize
 from windows_cst_runner.wsl_predictor import validate_model_config
 
 from .controller import OptimizationController
@@ -41,6 +42,7 @@ class OptimizationTab:
         self.history_y = []
         self._pending_candidate = None
         self._plot_job = None
+        self._plot_mode = None
         self.variables = {
             "start_ghz": tk.StringVar(value="3.1"),
             "stop_ghz": tk.StringVar(value="10.6"),
@@ -58,6 +60,11 @@ class OptimizationTab:
             "adaptive": tk.BooleanVar(value=False),
         }
         self._build()
+        self.parent.bind("<Map>", self._page_mapped)
+
+    def _page_mapped(self, event):
+        if event.widget is self.parent and self._pending_candidate is not None:
+            self._queue_plot(self._pending_candidate)
 
     def _build(self):
         model = ttk.LabelFrame(
@@ -458,6 +465,8 @@ class OptimizationTab:
             self._queue_plot(candidate)
         elif event == "completed":
             self.result = payload
+            self.history_x = [item.iteration for item in payload.pso_result.history]
+            self.history_y = [item.best_fitness for item in payload.pso_result.history]
             self.start_button.configure(state="normal")
             self.pause_button.configure(state="disabled", text="Pause")
             self.stop_button.configure(state="disabled")
@@ -566,7 +575,33 @@ class OptimizationTab:
         self.figure = Figure(figsize=(7, 6), dpi=85)
         self.convergence_axis, self.s11_axis = self.figure.subplots(2, 1)
         self.canvas = FigureCanvasTkAgg(self.figure, master=self.plot_host)
+        debounce_matplotlib_resize(self.canvas)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
+
+    def _configure_live_plot(self):
+        if self._plot_mode == "live":
+            return
+        self.convergence_axis.clear()
+        self.s11_axis.clear()
+        (self.convergence_line,) = self.convergence_axis.plot([], [], color="#1261a0")
+        self.convergence_axis.set_xlabel("PSO Iteration")
+        self.convergence_axis.set_ylabel("Best Fitness")
+        self.convergence_axis.grid(alpha=0.25)
+        (self.s11_line,) = self.s11_axis.plot(
+            [], [], color="#258039", label="Global Best S11"
+        )
+        self.target_line = self.s11_axis.axhline(
+            float(self.variables["target_s11_db"].get()),
+            color="#d1495b",
+            linestyle=":",
+            label="Target",
+        )
+        self.s11_axis.set_xlabel("Frequency (GHz)")
+        self.s11_axis.set_ylabel("S11 (dB)")
+        self.s11_axis.grid(alpha=0.25)
+        self.s11_axis.legend(fontsize=8)
+        self.figure.tight_layout()
+        self._plot_mode = "live"
 
     def _queue_plot(self, candidate):
         self._pending_candidate = candidate
@@ -578,30 +613,25 @@ class OptimizationTab:
         candidate = self._pending_candidate
         if candidate is None:
             return
+        if self.app._window_interaction_active:
+            self._plot_job = self.app.after(200, self._redraw_pending)
+            return
+        # Notebook pages that are not visible do not need off-screen rendering.
+        # The retained candidate is drawn by ``_page_mapped`` when selected.
+        if not self.parent.winfo_ismapped():
+            return
         self._ensure_plot()
-        self.convergence_axis.clear()
-        self.convergence_axis.plot(self.history_x, self.history_y, color="#1261a0")
-        self.convergence_axis.set_xlabel("PSO Iteration")
-        self.convergence_axis.set_ylabel("Best Fitness")
-        self.convergence_axis.grid(alpha=0.25)
-        self.s11_axis.clear()
-        self.s11_axis.plot(
-            candidate.response["frequency"],
-            candidate.response["s11_db"],
-            color="#258039",
-            label="Global Best S11",
+        self._configure_live_plot()
+        self.convergence_line.set_data(self.history_x, self.history_y)
+        self.convergence_axis.relim()
+        self.convergence_axis.autoscale_view()
+        self.s11_line.set_data(
+            candidate.response["frequency"], candidate.response["s11_db"]
         )
-        self.s11_axis.axhline(
-            float(self.variables["target_s11_db"].get()),
-            color="#d1495b",
-            linestyle=":",
-            label="Target",
-        )
-        self.s11_axis.set_xlabel("Frequency (GHz)")
-        self.s11_axis.set_ylabel("S11 (dB)")
-        self.s11_axis.grid(alpha=0.25)
-        self.s11_axis.legend(fontsize=8)
-        self.figure.tight_layout()
+        target = float(self.variables["target_s11_db"].get())
+        self.target_line.set_ydata([target, target])
+        self.s11_axis.relim()
+        self.s11_axis.autoscale_view()
         self.canvas.draw_idle()
 
     def _plot_final_file(self):
@@ -632,6 +662,7 @@ class OptimizationTab:
         self.s11_axis.grid(alpha=0.25)
         self.s11_axis.legend(fontsize=7)
         self.figure.tight_layout()
+        self._plot_mode = "final"
         self.canvas.draw_idle()
 
     def _append_log(self, message):
@@ -639,6 +670,11 @@ class OptimizationTab:
         self.log_text.insert("end", str(message) + "\n")
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
+
+    def append_log_batch(self, messages):
+        values = [str(message) for message in messages if str(message)]
+        if values:
+            self._append_log("\n".join(values))
 
     def open_results(self):
         if self.controller:

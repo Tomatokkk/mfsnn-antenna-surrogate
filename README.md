@@ -218,7 +218,8 @@ git pull --ff-only
 
 ## 天线优化 / Antenna Optimization
 
-v2.4.0 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环：
+v2.4.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
+窗口移动/缩放、Matplotlib 重绘和 PSO 实时事件进行了合并限流：
 
 1. 在第 5 页连接训练好的模型；第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
 2. 勾选参与优化的参数，设置上下限和未优化参数的 baseline。PSO 参数不允许超出模型训练域；显式勾选并再次确认后才允许外推。
@@ -267,7 +268,7 @@ Fitness 模式：
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.4.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
+输出位于 `dist\MFSNN-CST-Desktop-v2.4.1.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
 
 ## 测试
 
