@@ -18,6 +18,8 @@
 - Linux/PyTorch MFSNN：LFNN -> 冻结 -> nonlinear HFNN1 + linear HFNN2 -> 求和输出 HF。
 - Adam、MSE、L2 regularization、early stopping、分结构验证和独立 HF 测试。
 - 输出 RMSE、MAE、预测 CSV、模型、训练曲线、HF 对比曲线和 HTML 报告。
+- MFSNN + 标准 PSO 天线优化：动态参数维数、两种 S11 fitness、实时收敛与最佳曲线、Top-N、暂停/停止和可重复实验记录。
+- 最优候选一键进入现有 CST 2025 HF 流程，自动输出优化前后、训练集最佳、MFSNN 预测与 CST 真实 S11 对比。
 
 ## 工程结构
 
@@ -29,6 +31,7 @@ windows_cst_runner/         Windows/CST 自动化、GUI、传输
 linux_mfsnn_trainer/        Linux 训练、导入和预测
 shared/                     跨系统配置与数据协议
 mfsnn/                      MFSNN 网络和通用训练组件
+optimization/               PSO、目标函数、代理接口、优化控制器和 GUI 页面
 scripts/                    安装和 Windows exe 构建脚本
 tests/                      单元测试
 windows_gui.py              Windows 图形界面入口
@@ -64,6 +67,7 @@ train.py                    原 FakeSimulator 最小示例
 │   └── paired_s11.csv
 ├── data/packages/
 ├── training/outputs/
+├── results/optimization/<timestamp>/
 └── logs/
 ```
 
@@ -212,6 +216,42 @@ cd /home/pota/mfsnn-antenna-surrogate
 git pull --ff-only
 ```
 
+## 天线优化 / Antenna Optimization
+
+v2.4.0 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环：
+
+1. 在第 5 页连接训练好的模型；第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
+2. 勾选参与优化的参数，设置上下限和未优化参数的 baseline。PSO 参数不允许超出模型训练域；显式勾选并再次确认后才允许外推。
+3. 设置目标频段、目标 S11、fitness 模式、粒子数、迭代数、`w/c1/c2`、随机种子和 Top-N。
+4. 点击 `Start Optimization`，实时查看全局最佳 fitness、参数、收敛曲线和 S11；支持 Pause/Resume 和安全停止。
+5. 在 Top Candidates 中选择候选，点击 `Run CST HF Verification`。程序使用现有配置配方和 HF 网格自动重建 CST 模型、求解并显示最终对比。
+
+Fitness 模式：
+
+- `Minimize Maximum S11`：最小化目标频带内 `max(S11_dB)`，对应论文 Antenna 1 的优化思想。
+- `Target -10 dB Bandwidth`：`max(S11_dB) + alpha * sum(max(S11_dB-target, 0)^2)`。
+
+默认论文目标频段为 `3.1–10.6 GHz`。如果当前模型或 CST 配置只覆盖 `2–10 GHz`，系统会阻止未确认的频率外推；可靠验证应重新生成覆盖 10.6 GHz 的数据并训练模型，或把本次优化上限设置为 10 GHz。
+
+每次实验保存到：
+
+```text
+<workspace>/results/optimization/<timestamp>/
+├── config.json
+├── pso_history.csv
+├── top_candidates.csv
+├── best_parameters.json
+├── mfsnn_prediction.csv
+├── cst_hf_result.csv
+├── comparison.csv
+├── verification_metrics.json
+├── optimization_log.txt
+├── convergence.png
+└── s11_comparison.png
+```
+
+`Adaptive Optimization` 已在配置和界面中预留，当前第一阶段不自动追加 HF 数据或重训模型。
+
 ## Smoke 配置与论文规模配置
 
 - `configs/antenna1_smoke.json`：2 LF + 1 HF + 1 test，用于确认软件闭环，不能用于论文结论。
@@ -227,7 +267,7 @@ git pull --ff-only
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.3.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中现有的 PyTorch 环境完成。
+输出位于 `dist\MFSNN-CST-Desktop-v2.4.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
 
 ## 测试
 
@@ -248,7 +288,7 @@ python train.py
 1. 用少量 pilot 样本自动标定 LF/HF 网格，使误差相关性与仿真时间比达到合适区间。
 2. 根据 LFNN 不确定性或 HF 校正残差主动选择下一批 HF 点，而不是一次固定 14 个。
 3. 增加重复任务缓存、许可证占用检测和失败类型分类。
-4. 在优化阶段加入物理约束，例如 `|S11| <= 1`、参数边界和频带目标。
+4. 第二阶段增加 Adaptive Optimization、灵敏度分析和多目标 PSO。
 5. 对端口参考面、有限地板与材料损耗做敏感性分析，再决定是否追求论文曲线的数值复现。
 
 论文：J. Tan et al., “Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network,” IEEE Transactions on Antennas and Propagation, 2024, DOI: `10.1109/TAP.2024.3384758`。

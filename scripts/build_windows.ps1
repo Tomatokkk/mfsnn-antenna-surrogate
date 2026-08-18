@@ -16,7 +16,7 @@ if (Test-Path (Join-Path $CstTclRoot "tcl8.6\init.tcl")) {
 }
 $env:TCL_LIBRARY = Join-Path $TclRoot "tcl8.6"
 $env:TK_LIBRARY = Join-Path $TclRoot "tk8.6"
-& $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name MFSNN-CST-Desktop-v2.3.0 `
+& $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name MFSNN-CST-Desktop-v2.4.0 `
     --add-data "configs;configs" `
     --add-data "windows_cst_runner\cst_worker.py;windows_cst_runner" `
     --add-data "$TclRoot\tcl8.6;_tcl_data" `
@@ -33,4 +33,4 @@ $env:TK_LIBRARY = Join-Path $TclRoot "tk8.6"
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
-Write-Host "Built: $ProjectDir\dist\MFSNN-CST-Desktop-v2.3.0.exe"
+Write-Host "Built: $ProjectDir\dist\MFSNN-CST-Desktop-v2.4.0.exe"

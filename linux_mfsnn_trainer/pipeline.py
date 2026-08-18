@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Union
 
@@ -58,6 +59,40 @@ def inspect_model_checkpoint(checkpoint_path: Union[str, Path]) -> dict:
     antenna_payload = json.dumps(
         checkpoint["antenna"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
     ).encode("utf-8")
+    metrics = {}
+    metrics_path = source.with_name("metrics.json")
+    if metrics_path.exists():
+        try:
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            metrics = {}
+    digest = hashlib.sha256()
+    with source.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    training_summary = dict(checkpoint.get("training_summary", {}))
+    for source_key, target_key in (
+        ("lf_train_designs", "lf_designs"),
+        ("hf_train_designs", "hf_designs"),
+        ("test_designs", "test_designs"),
+    ):
+        if target_key not in training_summary and source_key in metrics:
+            training_summary[target_key] = metrics[source_key]
+    dataset_dir = source.parents[2] / "data" / "datasets" if len(source.parents) > 2 else None
+    if dataset_dir is not None:
+        for filename, key in (
+            ("lf_dataset.csv", "lf_designs"),
+            ("hf_dataset.csv", "hf_designs"),
+            ("test_dataset.csv", "test_designs"),
+        ):
+            path = dataset_dir / filename
+            if path.exists():
+                try:
+                    training_summary[key] = int(
+                        pd.read_csv(path, usecols=["design_id"])["design_id"].nunique()
+                    )
+                except (OSError, ValueError, KeyError):
+                    pass
     return {
         "schema_version": 1,
         "model_path": str(source),
@@ -69,6 +104,13 @@ def inspect_model_checkpoint(checkpoint_path: Union[str, Path]) -> dict:
         "lf_hidden": list(checkpoint["lf_hidden"]),
         "hf_hidden": list(checkpoint["hf_hidden"]),
         "antenna_fingerprint": hashlib.sha256(antenna_payload).hexdigest(),
+        "model_version": digest.hexdigest(),
+        "trained_at": datetime.fromtimestamp(
+            source.stat().st_mtime, tz=timezone.utc
+        ).astimezone().isoformat(timespec="seconds"),
+        "validation_rmse": metrics.get("rmse"),
+        "validation_mae": metrics.get("mae"),
+        "training_summary": training_summary,
     }
 
 
@@ -234,6 +276,14 @@ def train_campaign(config: Mapping) -> dict:
         "hf_hidden": list(settings["hf_hidden"]),
         "frequency": config["frequency"],
         "antenna": config["antenna"],
+        "training_summary": {
+            "lf_designs": int(lf_frame.design_id.nunique()),
+            "hf_designs": int(hf_frame.design_id.nunique()),
+            "test_designs": int(test_frame.design_id.nunique()),
+            "lf_rows_used": int(len(lf_frame)),
+            "hf_rows_used": int(len(hf_frame)),
+            "test_rows": int(len(test_frame)),
+        },
     }
     torch.save(checkpoint, output_dir / "mfsnn_model.pt")
     with (output_dir / "metrics.json").open("w", encoding="utf-8") as handle:

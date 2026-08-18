@@ -13,6 +13,7 @@ from typing import Union
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from optimization.gui import OptimizationTab
 from shared.config import (
     apply_parameter_selection,
     initialize_workspace,
@@ -36,8 +37,8 @@ class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
         self.title("MFSNN 天线 · CST 自动仿真控制台")
-        self.geometry("1120x760")
-        self.minsize(900, 650)
+        self.geometry("1280x820")
+        self.minsize(1000, 700)
         self.settings_path = Path(
             os.environ.get("LOCALAPPDATA", str(Path.home()))
         ) / "MFSNN-CST-Desktop" / "settings.json"
@@ -62,6 +63,7 @@ class CSTCampaignApp(tk.Tk):
         self.prediction_frame = None
         self.prediction_parameters = None
         self.prediction_output_path = None
+        self.optimization_tab = None
         self._configure_style()
         self._build_ui()
         self._load_into_form()
@@ -93,16 +95,19 @@ class CSTCampaignApp(tk.Tk):
         results = ttk.Frame(notebook, padding=12)
         fidelity = ttk.Frame(notebook, padding=12)
         prediction = ttk.Frame(notebook, padding=12)
+        optimization = ttk.Frame(notebook, padding=10)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
         notebook.add(results, text="3. 数据预览")
         notebook.add(fidelity, text="4. 保真度设置")
         notebook.add(prediction, text="5. 模型预测与 CST 对比")
+        notebook.add(optimization, text="6. 天线优化 / Antenna Optimization")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
         self._build_results_tab(results)
         self._build_fidelity_tab(fidelity)
         self._build_prediction_tab(prediction)
+        self.optimization_tab = OptimizationTab(optimization, self)
 
     def _field(self, parent, row, label, key, width=16):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
@@ -814,6 +819,11 @@ class CSTCampaignApp(tk.Tk):
                     self._append_log(
                         f"WSL 模型已读取：{self.variables['wsl_model_path'].get().strip()}"
                     )
+                    if self.optimization_tab:
+                        self.optimization_tab.model_loaded(self.model_metadata)
+                elif event[0] == "optimization":
+                    if self.optimization_tab:
+                        self.optimization_tab.handle_event(event[1], event[2])
                 elif event[0] == "prediction_ready":
                     self.prediction_frame = event[1]
                     self.prediction_parameters = event[2]

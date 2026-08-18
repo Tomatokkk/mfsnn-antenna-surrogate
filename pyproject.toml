@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mfsnn-antenna-surrogate"
-version = "0.2.0"
+version = "0.3.0"
 description = "CST 2025 multifidelity antenna simulation and MFSNN training pipeline"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -20,4 +20,4 @@ mfsnn-cst = "windows_cst_runner.cli:main"
 mfsnn-train = "linux_mfsnn_trainer.cli:main"
 
 [tool.setuptools]
-packages = ["mfsnn", "shared", "windows_cst_runner", "linux_mfsnn_trainer"]
+packages = ["mfsnn", "shared", "windows_cst_runner", "linux_mfsnn_trainer", "optimization"]

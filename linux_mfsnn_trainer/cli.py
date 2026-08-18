@@ -71,6 +71,8 @@ def main(argv=None):
     predict_parser.add_argument("--output", default="prediction.csv")
     inspect_parser = subparsers.add_parser("inspect-model")
     inspect_parser.add_argument("--model", required=True)
+    serve_parser = subparsers.add_parser("serve-model")
+    serve_parser.add_argument("--model", required=True)
     args = parser.parse_args(argv)
     if args.command == "train":
         config = load_config(args.config)
@@ -90,6 +92,10 @@ def main(argv=None):
         from .pipeline import inspect_model_checkpoint
 
         print(json.dumps(inspect_model_checkpoint(args.model), ensure_ascii=False))
+    elif args.command == "serve-model":
+        from optimization.mfsnn_surrogate import serve_model
+
+        return serve_model(args.model)
     return 0
 
 

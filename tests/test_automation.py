@@ -165,7 +165,7 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
             loaded = load_config(target)
             self.assertEqual(variable_names(loaded), ["Rx", "Ry", "Gx", "Gy"])
             layout = workspace_layout(loaded)
-            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "predictions", "validation", "packages", "training", "logs"):
+            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "predictions", "validation", "optimization", "packages", "training", "logs"):
                 self.assertTrue(layout[name].is_dir(), name)
             experiment = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(
