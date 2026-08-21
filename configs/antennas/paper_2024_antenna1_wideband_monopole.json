@@ -7,10 +7,10 @@
     "section": "III-A. Wideband Monopole Antenna",
     "figure": "Fig. 2",
     "assumptions": [
-      "Rx and Ry are interpreted as the full horizontal and vertical ellipse axes, matching the dimension arrows in Fig. 2 and the 31 x 44.3 mm board envelope.",
+      "Rx and Ry are interpreted as ellipse semi-axes. This is consistent with the bounds: 2*Rx_max = W = 31 mm and, at Gy_min, Gy+H1+g+2*Ry_max = L = 44.3 mm.",
       "The paper labels the CPW clearance g but does not report its value; g = 0.3 mm is a configurable engineering assumption informed by the cited antenna family.",
       "The paper does not report copper thickness or dielectric loss tangent; metal_thickness = 0.035 mm and loss_tangent = 0.02 are configurable engineering assumptions.",
-      "The small connection_overlap and waveguide-port ground margin are implementation parameters and should be checked during the pilot CST calibration."
+      "The small connection_overlap and waveguide-port air margin are implementation parameters and should be checked during the pilot CST calibration."
     ]
   },
   "parameters": {
@@ -18,7 +18,7 @@
       "value": 10.25,
       "bounds": [5.0, 15.5],
       "unit": "mm",
-      "description": "full horizontal axis of the elliptical radiator",
+      "description": "horizontal semi-axis of the elliptical radiator",
       "source": "paper",
       "selected": true
     },
@@ -26,7 +26,7 @@
       "value": 10.25,
       "bounds": [5.0, 15.5],
       "unit": "mm",
-      "description": "full vertical axis of the elliptical radiator",
+      "description": "vertical semi-axis of the elliptical radiator",
       "source": "paper",
       "selected": true
     },
@@ -57,11 +57,11 @@
     "loss_tangent": {"value": 0.02, "unit": "", "description": "substrate dielectric loss tangent", "source": "engineering_assumption", "selected": false},
     "metal_thickness": {"value": 0.035, "unit": "mm", "description": "top-metal thickness", "source": "engineering_assumption", "selected": false},
     "connection_overlap": {"value": 0.15, "unit": "mm", "description": "feed-to-ellipse overlap used to guarantee a single conductor", "source": "implementation_assumption", "selected": false},
-    "port_ground_margin": {"value": 4.0, "unit": "mm", "description": "ground included on either side of the CPW waveguide port", "source": "implementation_assumption", "selected": false}
+    "port_air_margin_factor": {"value": 4.0, "unit": "", "description": "waveguide-port air margin measured in substrate thicknesses", "source": "implementation_assumption", "selected": false}
   },
   "variables": {
-    "Rx": {"bounds": [5.0, 15.5], "unit": "mm", "description": "full horizontal axis of the elliptical radiator"},
-    "Ry": {"bounds": [5.0, 15.5], "unit": "mm", "description": "full vertical axis of the elliptical radiator"},
+    "Rx": {"bounds": [5.0, 15.5], "unit": "mm", "description": "horizontal semi-axis of the elliptical radiator"},
+    "Ry": {"bounds": [5.0, 15.5], "unit": "mm", "description": "vertical semi-axis of the elliptical radiator"},
     "Gx": {"bounds": [6.0, 11.0], "unit": "mm", "description": "width of each CPW ground section"},
     "Gy": {"bounds": [6.0, 11.0], "unit": "mm", "description": "height of the straight CPW ground section"}
   },
@@ -77,7 +77,7 @@
     "loss_tangent": 0.02,
     "metal_thickness": 0.035,
     "connection_overlap": 0.15,
-    "port_ground_margin": 4.0
+    "port_air_margin_factor": 4.0
   },
   "geometry": {
     "schema_version": 2,
@@ -138,9 +138,9 @@
         "name": "radiator",
         "component": "antenna",
         "material": "PEC",
-        "center": [0, "Gy+H1+g+Ry/2"],
-        "diameter_x": "Rx",
-        "diameter_y": "Ry",
+        "center": [0, "Gy+H1+g+Ry"],
+        "diameter_x": "2*Rx",
+        "diameter_y": "2*Ry",
         "segments": 96,
         "z": ["substrate_thickness", "substrate_thickness+metal_thickness"]
       },
@@ -160,9 +160,9 @@
         "number": 1,
         "orientation": "ymin",
         "modes": 1,
-        "x": ["-(w0/2+g+port_ground_margin)", "w0/2+g+port_ground_margin"],
+        "x": ["-board_width/2", "board_width/2"],
         "y": [0, 0],
-        "z": [0, "substrate_thickness+metal_thickness"]
+        "z": ["-port_air_margin_factor*substrate_thickness", "(1+port_air_margin_factor)*substrate_thickness+metal_thickness"]
       }
     ]
   }

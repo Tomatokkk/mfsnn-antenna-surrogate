@@ -73,11 +73,13 @@ train.py                    原 FakeSimulator 最小示例
 
 ## 论文天线与建模说明
 
-论文给出的固定值为：基板 `W=31 mm`、`L=44.3 mm`、`h=1.6 mm`、`εr=4.2`，馈线 `w0=1.6 mm`，倒角 `H1=7 mm`、`w1=3 mm`，频段 `2-10 GHz`。`Rx`、`Ry` 按 Fig. 2 的尺寸箭头解释为椭圆的完整水平轴与垂直轴。
+论文给出的固定值为：基板 `W=31 mm`、`L=44.3 mm`、`h=1.6 mm`、`εr=4.2`，馈线 `w0=1.6 mm`，倒角 `H1=7 mm`、`w1=3 mm`，频段 `2-10 GHz`。`Rx`、`Ry` 按椭圆半轴实现：`2*Rx_max=W=31 mm`，且在 `Gy_min` 时有 `Gy+H1+g+2*Ry_max=L=44.3 mm`，这一解释同时满足论文给出的参数边界和基板包络。
 
-论文只标出了 CPW 间隙 `g`，未报告具体数值；配方把 `g=0.3 mm` 明确记录为可修改的工程假设。铜厚、介质损耗与端口范围同样保留为假设项，批量计算前应先检查预览模型并用少量 pilot 样本校准。
+论文只标出了 CPW 间隙 `g`，未报告具体数值；配方把 `g=0.3 mm` 明确记录为可修改的工程假设。铜厚、介质损耗与端口空气余量同样保留为假设项。波导端口覆盖完整板宽，并在基板上下包含空气区域；校准还会要求 HF 至少出现一次低于 `-10 dB` 的有效共振，避免“曲线被动但端口错误”的假通过。
 
 第一副天线的完整结构配方在 `configs/antennas/paper_2024_antenna1_wideband_monopole.json`。以后从其他论文新增天线时，优先新增配方而不是修改 CST worker。配方支持任意数量的设计变量，以及长方体、z 轴圆柱、任意平面多边形、椭圆、实体布尔运算、介质、开放边界和波导端口。详细格式与能力边界见 `docs/antenna_recipe_schema.md`。
+
+> v2.5.0 物理模型修正：早期版本把 `Rx/Ry` 当作完整轴长，并且端口没有包含足够的空气区域；这批数据会得到接近 0 dB 的错误平坦曲线。旧数据和旧 `.pt` 仅保留作历史对照，不能与 v2.5.0 配方混用。请为修正配方创建新工作目录，重新确认模型、执行保真度校准并采集数据；模型中的天线指纹会阻止新旧配方误配。
 
 ## Windows：图形界面运行 CST
 
@@ -218,7 +220,7 @@ git pull --ff-only
 
 ## 天线优化 / Antenna Optimization
 
-v2.4.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
+v2.5.0 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
 窗口移动/缩放、Matplotlib 重绘和 PSO 实时事件进行了合并限流：
 
 1. 在第 5 页连接训练好的模型；第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
@@ -226,6 +228,12 @@ v2.4.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Wi
 3. 设置目标频段、目标 S11、fitness 模式、粒子数、迭代数、`w/c1/c2`、随机种子和 Top-N。
 4. 点击 `Start Optimization`，实时查看全局最佳 fitness、参数、收敛曲线和 S11；支持 Pause/Resume 和安全停止。
 5. 在 Top Candidates 中选择候选，点击 `Run CST HF Verification`。程序使用现有配置配方和 HF 网格自动重建 CST 模型、求解并显示最终对比。
+
+`Iterations` 是 PSO 代数，不是候选结构总数。候选评价数为
+`Population Size × Iterations`；例如 30 粒子、100 代会评价 3000 条设计曲线。
+程序按代把 30 个粒子拼成一个批次送入常驻 MFSNN，因此通常只有 100 次批量推理请求，
+但神经网络实际计算的是 `3000 × evaluation_points` 行输入。GUI 和
+`best_parameters.json` 会同时记录代数、候选评价数、批量请求数、曲线数和网络输入行数。
 
 Fitness 模式：
 
@@ -268,7 +276,7 @@ Fitness 模式：
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.4.1.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
+输出位于 `dist\MFSNN-CST-Desktop-v2.5.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
 
 ## 测试
 

@@ -37,7 +37,7 @@ from .wsl_predictor import (
 class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
-        self.title("MFSNN 天线 · CST 自动仿真控制台")
+        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.5.0")
         self.geometry("1280x820")
         self.minsize(1000, 700)
         self.settings_path = Path(
@@ -105,7 +105,7 @@ class CSTCampaignApp(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
         header.pack(fill="x")
-        ttk.Label(header, text="MFSNN 天线自动化工作台", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.5.0", style="Title.TLabel").pack(side="left")
         ttk.Button(header, text="打开配置", command=self._choose_config).pack(side="right", padx=4)
         ttk.Button(header, text="保存配置", command=self._save_form).pack(side="right", padx=4)
 
@@ -339,11 +339,13 @@ class CSTCampaignApp(tk.Tk):
             parent,
             text=(
                 "当前通过条件：HF/LF 网格比 ≥ {mesh:g}，耗时比 ≥ {time:g}，"
-                "Re/Im 相关性均 ≥ {corr:g}。超过 {count} 个设计时，未通过校准将阻止批量启动。"
+                "Re/Im 相关性均 ≥ {corr:g}，HF 至少出现一次 ≤ {resonance:g} dB 的有效共振。"
+                "超过 {count} 个设计时，未通过校准将阻止批量启动。"
             ).format(
                 mesh=float(calibration["min_mesh_ratio"]),
                 time=float(calibration["min_time_ratio"]),
                 corr=float(calibration["min_correlation"]),
+                resonance=float(calibration["max_hf_resonance_db"]),
                 count=int(calibration["large_batch_threshold"]),
             ),
             foreground="#1261a0",

@@ -14,9 +14,11 @@ import numpy as np
 class PSOConfig:
     population_size: int = 30
     iterations: int = 100
-    inertia_weight: float = 0.7
-    cognitive_coefficient: float = 1.5
+    inertia_weight: float = 1.0
+    inertia_weight_end: float = 0.2
+    cognitive_coefficient: float = 1.4
     social_coefficient: float = 1.5
+    velocity_limit: float = 0.8
     random_seed: int = 42
 
     def validate(self) -> None:
@@ -26,8 +28,10 @@ class PSOConfig:
             raise ValueError("PSO iterations must be at least 1")
         for name, value in (
             ("inertia_weight", self.inertia_weight),
+            ("inertia_weight_end", self.inertia_weight_end),
             ("cognitive_coefficient", self.cognitive_coefficient),
             ("social_coefficient", self.social_coefficient),
+            ("velocity_limit", self.velocity_limit),
         ):
             if not np.isfinite(value) or float(value) < 0:
                 raise ValueError(f"PSO {name} must be finite and non-negative")
@@ -137,8 +141,17 @@ class ParticleSwarmOptimizer:
                 break
             r1 = rng.random(positions.shape)
             r2 = rng.random(positions.shape)
+            progress = (
+                (iteration - 1) / (int(self.config.iterations) - 1)
+                if int(self.config.iterations) > 1
+                else 1.0
+            )
+            inertia = float(self.config.inertia_weight) + progress * (
+                float(self.config.inertia_weight_end)
+                - float(self.config.inertia_weight)
+            )
             velocities = (
-                float(self.config.inertia_weight) * velocities
+                inertia * velocities
                 + float(self.config.cognitive_coefficient)
                 * r1
                 * (personal_best - positions)
@@ -146,6 +159,8 @@ class ParticleSwarmOptimizer:
                 * r2
                 * (global_best - positions)
             )
+            velocity_bound = float(self.config.velocity_limit) * span
+            velocities = np.clip(velocities, -velocity_bound, velocity_bound)
             positions = np.clip(positions + velocities, lower, upper)
 
         return PSOResult(

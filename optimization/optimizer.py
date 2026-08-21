@@ -100,6 +100,9 @@ class OptimizationResult:
     pso_result: PSOResult
     duration_seconds: float
     prediction_seconds: float
+    model_batch_requests: int
+    design_curves_predicted: int
+    network_rows_predicted: int
     warnings: list[str]
 
 
@@ -118,9 +121,13 @@ class AntennaOptimizer:
         self._archive: Dict[tuple, Candidate] = {}
         self._evaluation_index = 0
         self._prediction_seconds = 0.0
+        self._model_batch_requests = 0
+        self._design_curves_predicted = 0
 
     def _predict_one(self, parameters):
         started = time.perf_counter()
+        self._model_batch_requests += 1
+        self._design_curves_predicted += 1
         try:
             return self.surrogate.predict_s11(parameters, self.frequencies)
         finally:
@@ -128,6 +135,8 @@ class AntennaOptimizer:
 
     def _predict_many(self, parameters):
         started = time.perf_counter()
+        self._model_batch_requests += 1
+        self._design_curves_predicted += len(parameters)
         try:
             return self.surrogate.predict_batch(parameters, self.frequencies)
         finally:
@@ -216,5 +225,10 @@ class AntennaOptimizer:
             pso_result=pso_result,
             duration_seconds=time.perf_counter() - started,
             prediction_seconds=self._prediction_seconds,
+            model_batch_requests=self._model_batch_requests,
+            design_curves_predicted=self._design_curves_predicted,
+            network_rows_predicted=(
+                self._design_curves_predicted * int(self.settings.evaluation_points)
+            ),
             warnings=self.warnings,
         )

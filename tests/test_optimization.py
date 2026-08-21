@@ -104,6 +104,9 @@ class TestAntennaOptimizer(unittest.TestCase):
         self.assertEqual([item.rank for item in result.top_candidates], [1, 2, 3, 4, 5])
         self.assertLess(result.best.worst_s11_db, result.baseline.worst_s11_db)
         self.assertAlmostEqual(result.best.parameters["x"], 0.3, places=2)
+        self.assertEqual(result.model_batch_requests, 36)
+        self.assertEqual(result.design_curves_predicted, 1 + 12 * 35)
+        self.assertEqual(result.network_rows_predicted, (1 + 12 * 35) * 31)
 
     def test_extrapolation_is_rejected_by_default(self):
         settings = self._settings()

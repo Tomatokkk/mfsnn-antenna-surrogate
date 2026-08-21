@@ -32,12 +32,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "Rx": {
                 "bounds": [5.0, 15.5],
                 "unit": "mm",
-                "description": "full horizontal axis of the elliptical radiator",
+                "description": "horizontal semi-axis of the elliptical radiator",
             },
             "Ry": {
                 "bounds": [5.0, 15.5],
                 "unit": "mm",
-                "description": "full vertical axis of the elliptical radiator",
+                "description": "vertical semi-axis of the elliptical radiator",
             },
             "Gx": {
                 "bounds": [6.0, 11.0],
@@ -62,7 +62,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "g": 0.3,
             "metal_thickness": 0.035,
             "connection_overlap": 0.15,
-            "port_ground_margin": 4.0,
+            "port_air_margin_factor": 4.0,
         },
         "geometry": {
             "schema_version": 2,
@@ -127,9 +127,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                     "name": "radiator",
                     "component": "antenna",
                     "material": "PEC",
-                    "center": [0, "Gy+H1+g+Ry/2"],
-                    "diameter_x": "Rx",
-                    "diameter_y": "Ry",
+                    "center": [0, "Gy+H1+g+Ry"],
+                    "diameter_x": "2*Rx",
+                    "diameter_y": "2*Ry",
                     "segments": 96,
                     "z": ["substrate_thickness", "substrate_thickness+metal_thickness"],
                 },
@@ -153,9 +153,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                     "number": 1,
                     "orientation": "ymin",
                     "modes": 1,
-                    "x": ["-(w0/2+g+port_ground_margin)", "w0/2+g+port_ground_margin"],
+                    "x": ["-board_width/2", "board_width/2"],
                     "y": [0, 0],
-                    "z": [0, "substrate_thickness+metal_thickness"],
+                    "z": ["-port_air_margin_factor*substrate_thickness", "(1+port_air_margin_factor)*substrate_thickness+metal_thickness"],
                 }
             ],
         },
@@ -197,6 +197,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "min_correlation": 0.80,
         "max_lf_abs_s11": 1.06,
         "max_hf_abs_s11": 1.02,
+        "max_hf_resonance_db": -10.0,
     },
     "transfer": {
         "mode": "none",
@@ -518,5 +519,7 @@ def validate_config(config: Mapping[str, Any]) -> None:
     for key in ("min_mesh_ratio", "min_time_ratio", "min_correlation"):
         if float(calibration[key]) <= 0:
             raise ValueError(f"calibration.{key} must be positive")
+    if float(calibration["max_hf_resonance_db"]) >= 0:
+        raise ValueError("calibration.max_hf_resonance_db must be negative")
     if config["transfer"]["mode"] not in {"none", "shared_folder", "scp"}:
         raise ValueError("transfer.mode must be none, shared_folder, or scp")

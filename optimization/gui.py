@@ -51,9 +51,11 @@ class OptimizationTab:
             "penalty_alpha": tk.StringVar(value="0.01"),
             "population_size": tk.StringVar(value="30"),
             "iterations": tk.StringVar(value="100"),
-            "inertia_weight": tk.StringVar(value="0.7"),
-            "cognitive": tk.StringVar(value="1.5"),
+            "inertia_weight": tk.StringVar(value="1.0"),
+            "inertia_weight_end": tk.StringVar(value="0.2"),
+            "cognitive": tk.StringVar(value="1.4"),
             "social": tk.StringVar(value="1.5"),
+            "velocity_limit": tk.StringVar(value="0.8"),
             "random_seed": tk.StringVar(value="42"),
             "top_n": tk.StringVar(value="10"),
             "allow_extrapolation": tk.BooleanVar(value=False),
@@ -115,9 +117,11 @@ class OptimizationTab:
             ("Penalty alpha", "penalty_alpha"),
             ("Population Size", "population_size"),
             ("Iterations", "iterations"),
-            ("Inertia w", "inertia_weight"),
+            ("Inertia w start", "inertia_weight"),
+            ("Inertia w end", "inertia_weight_end"),
             ("Cognitive c1", "cognitive"),
             ("Social c2", "social"),
+            ("Velocity limit (span)", "velocity_limit"),
             ("Random Seed", "random_seed"),
             ("Top-N candidates", "top_n"),
         )
@@ -313,8 +317,10 @@ class OptimizationTab:
             population_size=int(self.variables["population_size"].get()),
             iterations=int(self.variables["iterations"].get()),
             inertia_weight=float(self.variables["inertia_weight"].get()),
+            inertia_weight_end=float(self.variables["inertia_weight_end"].get()),
             cognitive_coefficient=float(self.variables["cognitive"].get()),
             social_coefficient=float(self.variables["social"].get()),
+            velocity_limit=float(self.variables["velocity_limit"].get()),
             random_seed=int(self.variables["random_seed"].get()),
         )
         return OptimizationSettings(
@@ -458,6 +464,7 @@ class OptimizationTab:
             self.best_summary.configure(
                 text=(
                     f"Generation: {state.iteration}/{state.total_iterations} · "
+                    f"Evaluations: {state.evaluations} · "
                     f"Best Fitness: {state.best_fitness:.5f} · "
                     f"Worst S11: {candidate.worst_s11_db:.5f} dB · {parameters}"
                 )
@@ -496,6 +503,16 @@ class OptimizationTab:
                     "(3) bounds may need expansion; (4) verify surrogate accuracy around the optimum."
                 )
             self._queue_plot(payload.best)
+            self._append_log(
+                "PSO execution counts: iterations={}, candidate evaluations={}, "
+                "model batch requests={}, design curves={}, network rows={}".format(
+                    payload.pso_result.iterations_completed,
+                    payload.pso_result.evaluations,
+                    payload.model_batch_requests,
+                    payload.design_curves_predicted,
+                    payload.network_rows_predicted,
+                )
+            )
         elif event == "cst_progress":
             self.status.configure(text=f"CST: {payload['message']}")
         elif event == "verification_completed":

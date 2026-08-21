@@ -183,6 +183,9 @@ class OptimizationController:
             "mfsnn_prediction_seconds": result.prediction_seconds,
             "iterations_completed": result.pso_result.iterations_completed,
             "evaluations": result.pso_result.evaluations,
+            "model_batch_requests": result.model_batch_requests,
+            "design_curves_predicted": result.design_curves_predicted,
+            "network_rows_predicted": result.network_rows_predicted,
             "stopped": result.pso_result.stopped,
         }
         with (self.output_dir / "best_parameters.json").open("w", encoding="utf-8") as handle:

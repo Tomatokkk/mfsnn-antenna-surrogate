@@ -19,7 +19,13 @@ from shared.config import (
     workspace_layout,
 )
 from windows_cst_runner.controller import CampaignController, evaluate_fidelity_pair
-from windows_cst_runner.cst_worker import _evaluate, _geometry_history, _mesh_history, _parse_touchstone
+from windows_cst_runner.cst_worker import (
+    _evaluate,
+    _geometry_history,
+    _mesh_history,
+    _parse_touchstone,
+    _port_history,
+)
 from windows_cst_runner.wsl_predictor import (
     WSLModelPredictor,
     compare_prediction_to_cst,
@@ -147,6 +153,11 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
         self.assertIn('.Name "radiator"', history)
         self.assertIn('Solid.Add "antenna:feed_strip", "antenna:radiator"', history)
         self.assertAlmostEqual(_evaluate("Gy+H1+g+Ry", parameters), 26.05)
+        self.assertAlmostEqual(_evaluate("2*Rx", parameters), 20.5)
+        self.assertNotIn("port_ground_margin", config["antenna"]["fixed"])
+        port = _port_history(config["antenna"]["geometry"]["ports"][0], parameters)
+        self.assertIn(' .Xrange "-15.5", "15.5"', port)
+        self.assertIn(' .Zrange "-6.4", "8.035"', port)
 
     def test_expression_language_rejects_code_execution(self):
         with self.assertRaises(ValueError):
@@ -291,6 +302,21 @@ class TestFidelityCalibration(unittest.TestCase):
         self.assertEqual(len(paired), 4)
         self.assertAlmostEqual(report["metrics"]["mesh_ratio_hf_over_lf"], 3.0)
         self.assertAlmostEqual(report["metrics"]["time_ratio_hf_over_lf"], 1.8)
+        self.assertLessEqual(report["metrics"]["min_s11_db_hf"], -10.0)
+
+    def test_flat_passive_curve_fails_resonance_gate(self):
+        frequencies = [2.0, 3.0, 4.0, 5.0]
+        lf = pd.DataFrame({"frequency": frequencies, "ReS11": [0.92, 0.90, 0.88, 0.86], "ImS11": [0.03, 0.02, 0.01, 0.0]})
+        hf = pd.DataFrame({"frequency": frequencies, "ReS11": [0.90, 0.88, 0.86, 0.84], "ImS11": [0.03, 0.02, 0.01, 0.0]})
+        report, _ = evaluate_fidelity_pair(
+            lf,
+            hf,
+            {"mesh_cells": 50000, "solver_seconds": 10},
+            {"mesh_cells": 150000, "solver_seconds": 18},
+            DEFAULT_CONFIG["calibration"],
+        )
+        self.assertFalse(report["passed"])
+        self.assertFalse(report["checks"]["hf_resonance"])
 
     def test_explicit_cst_mesh_settings_separate_lf_and_hf(self):
         lf = _mesh_history(DEFAULT_CONFIG["fidelity"]["lf"])

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Mapping, Optional, Union
 
+import numpy as np
 import pandas as pd
 
 from shared.campaign import build_campaign, combine_results
@@ -74,6 +75,8 @@ def evaluate_fidelity_pair(
     time_ratio = ratio(hf_seconds, lf_seconds)
     max_lf = float(paired["AbsS11_lf"].max())
     max_hf = float(paired["AbsS11_hf"].max())
+    min_lf_db = float(20.0 * np.log10(max(float(paired["AbsS11_lf"].min()), 1e-12)))
+    min_hf_db = float(20.0 * np.log10(max(float(paired["AbsS11_hf"].min()), 1e-12)))
     checks = {
         "mesh_ratio": mesh_ratio is not None
         and mesh_ratio >= float(thresholds["min_mesh_ratio"]),
@@ -85,6 +88,9 @@ def evaluate_fidelity_pair(
         ),
         "lf_passivity": max_lf <= float(thresholds["max_lf_abs_s11"]),
         "hf_passivity": max_hf <= float(thresholds["max_hf_abs_s11"]),
+        # Passivity alone cannot detect an incorrectly defined port: the old
+        # Antenna-1 recipe produced a passive but nearly flat 0 dB curve.
+        "hf_resonance": min_hf_db <= float(thresholds["max_hf_resonance_db"]),
     }
     report = {
         "passed": all(checks.values()),
@@ -102,6 +108,8 @@ def evaluate_fidelity_pair(
             "complex_rmse": float(error_squared.mean() ** 0.5),
             "max_abs_s11_lf": max_lf,
             "max_abs_s11_hf": max_hf,
+            "min_s11_db_lf": min_lf_db,
+            "min_s11_db_hf": min_hf_db,
             "lf_passivity_violations": int((paired["AbsS11_lf"] > 1.0).sum()),
             "hf_passivity_violations": int((paired["AbsS11_hf"] > 1.0).sum()),
         },
