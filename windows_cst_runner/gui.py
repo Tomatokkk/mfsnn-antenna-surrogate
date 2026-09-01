@@ -51,7 +51,7 @@ def _overlay_settings(base, override):
 class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
-        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.6.0")
+        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.6.1")
         self.geometry("1280x820")
         self.minsize(1000, 700)
         self.settings_path = Path(
@@ -169,7 +169,7 @@ class CSTCampaignApp(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
         header.pack(fill="x")
-        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.6.0", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.6.1", style="Title.TLabel").pack(side="left")
         ttk.Button(header, text="打开配置", command=self._choose_config).pack(side="right", padx=4)
         ttk.Button(header, text="保存配置", command=self._save_form).pack(side="right", padx=4)
 
@@ -177,21 +177,18 @@ class CSTCampaignApp(tk.Tk):
         notebook.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         parameters = ttk.Frame(notebook, padding=12)
         simulation = ttk.Frame(notebook, padding=12)
-        results = ttk.Frame(notebook, padding=12)
         fidelity = ttk.Frame(notebook, padding=12)
         training = ttk.Frame(notebook, padding=12)
         prediction = ttk.Frame(notebook, padding=12)
         optimization = ttk.Frame(notebook, padding=10)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
-        notebook.add(results, text="3. 数据预览")
-        notebook.add(fidelity, text="4. 保真度设置")
-        notebook.add(training, text="5. WSL 一键训练")
-        notebook.add(prediction, text="6. 模型预测与 CST 对比")
-        notebook.add(optimization, text="7. 天线优化 / Antenna Optimization")
+        notebook.add(fidelity, text="3. 保真度设置")
+        notebook.add(training, text="4. WSL 一键训练")
+        notebook.add(prediction, text="5. 模型预测与 CST 对比")
+        notebook.add(optimization, text="6. 天线优化 / Antenna Optimization")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
-        self._build_results_tab(results)
         self._build_fidelity_tab(fidelity)
         self._build_training_tab(training)
         self._build_prediction_tab(prediction)
@@ -363,16 +360,6 @@ class CSTCampaignApp(tk.Tk):
         self.log_text.configure(yscrollcommand=scrollbar.set)
         self.log_text.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-
-    def _build_results_tab(self, parent):
-        toolbar = ttk.Frame(parent)
-        toolbar.pack(fill="x", pady=(0, 10))
-        ttk.Button(toolbar, text="刷新仿真曲线", command=self._show_simulation_result).pack(side="left")
-        ttk.Button(toolbar, text="打开训练结果目录", command=self._choose_training_result).pack(side="left", padx=8)
-        self.result_summary = ttk.Label(toolbar, text="完成仿真后可在这里查看 Re(S11) / Im(S11)")
-        self.result_summary.pack(side="left", padx=12)
-        self.plot_host = ttk.Frame(parent)
-        self.plot_host.pack(fill="both", expand=True)
 
     def _build_fidelity_tab(self, parent):
         ttk.Label(
@@ -1169,7 +1156,7 @@ class CSTCampaignApp(tk.Tk):
                     if rmse is not None and mae is not None:
                         metric_text = f" · RMSE={float(rmse):.6f} · MAE={float(mae):.6f}"
                     self._set_training_running(
-                        False, f"训练完成{metric_text} · 模型已自动连接到第 6 页"
+                        False, f"训练完成{metric_text} · 模型已自动连接到第 5 页"
                     )
                     self._write_settings(
                         self.config_path, self.variables["workspace"].get().strip()
@@ -1178,7 +1165,7 @@ class CSTCampaignApp(tk.Tk):
                     messagebox.showinfo(
                         "MFSNN 训练完成",
                         f"模型：{result.model_path}\n{metric_text.lstrip(' · ')}\n\n"
-                        "现在可进入第 6 页直接预测，或进入第 7 页运行 PSO 优化。",
+                        "现在可进入第 5 页直接预测，或进入第 6 页运行 PSO 优化。",
                     )
                 elif event[0] == "training_error":
                     self._set_training_running(False, "训练未完成，请查看日志最后一行")
@@ -1430,57 +1417,6 @@ class CSTCampaignApp(tk.Tk):
             f"-10 dB 最大带宽误差：{metrics['minus10db_bandwidth_error_ghz']:.6f} GHz\n\n"
             f"结果目录：{output_dir}",
         )
-
-    def _show_simulation_result(self):
-        try:
-            import pandas as pd
-            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-            from matplotlib.figure import Figure
-
-            dataset_dir = workspace_layout(self.config_data)["datasets"]
-            candidates = [dataset_dir / "test_dataset.csv", dataset_dir / "hf_dataset.csv", dataset_dir / "lf_dataset.csv"]
-            source = next(path for path in candidates if path.exists())
-            frame = pd.read_csv(source)
-            design_id = frame["design_id"].iloc[0]
-            curve = frame[frame["design_id"] == design_id].sort_values("frequency")
-            for child in self.plot_host.winfo_children():
-                child.destroy()
-            figure = Figure(figsize=(9, 6), dpi=100)
-            real_axis, imag_axis = figure.subplots(2, 1, sharex=True)
-            real_axis.plot(curve["frequency"], curve["ReS11"], color="#1261a0", linewidth=2)
-            imag_axis.plot(curve["frequency"], curve["ImS11"], color="#d1495b", linewidth=2)
-            real_axis.set_ylabel("Re(S11)")
-            imag_axis.set_ylabel("Im(S11)")
-            imag_axis.set_xlabel("Frequency (GHz)")
-            real_axis.grid(alpha=0.25)
-            imag_axis.grid(alpha=0.25)
-            figure.suptitle(f"{design_id} · {source.name}")
-            figure.tight_layout()
-            canvas = FigureCanvasTkAgg(figure, master=self.plot_host)
-            debounce_matplotlib_resize(canvas)
-            canvas.draw()
-            canvas.get_tk_widget().pack(fill="both", expand=True)
-            self.result_summary.configure(text=f"{source.name} · {len(curve)} 个频点")
-        except StopIteration:
-            messagebox.showinfo("暂无数据", "还没有可预览的仿真数据。")
-        except Exception as error:
-            messagebox.showerror("预览失败", str(error))
-
-    def _choose_training_result(self):
-        path = filedialog.askdirectory(title="选择 Linux 训练结果目录")
-        if not path:
-            return
-        metrics = Path(path) / "metrics.json"
-        if metrics.exists():
-            with metrics.open("r", encoding="utf-8") as handle:
-                values = json.load(handle)
-            self.result_summary.configure(text=f"模型 RMSE={values.get('rmse', 'N/A')} · MAE={values.get('mae', 'N/A')}")
-        image = Path(path) / "hf_prediction_curves.png"
-        if image.exists():
-            import os
-
-            os.startfile(str(image))
-
 
 def launch(config_path: Union[str, Path], prompt_on_start: bool = False):
     app = CSTCampaignApp(config_path, prompt_on_start=prompt_on_start)
