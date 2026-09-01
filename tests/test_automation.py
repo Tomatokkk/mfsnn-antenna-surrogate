@@ -189,6 +189,23 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
             self.assertNotIn("project", recipe)
             self.assertEqual(recipe["source"]["figure"], "Fig. 2")
 
+    def test_legacy_paper_recipe_is_rejected_before_cst_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "legacy_workspace"
+            config = load_config("configs/antenna1_smoke.json")
+            target = save_workspace_bundle(config, destination)
+            recipe_path = (
+                destination
+                / "configs"
+                / "antennas"
+                / "paper_2024_antenna1_wideband_monopole.json"
+            )
+            recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+            recipe.pop("physics_revision")
+            recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "旧物理配方"):
+                load_config(target)
+
     def test_campaign_columns_follow_custom_variable_names(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

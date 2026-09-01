@@ -11,6 +11,8 @@ from typing import Any, Dict, Mapping, Union
 
 SUPPORTED_CONFIG_SCHEMA_VERSION = 2
 SUPPORTED_RECIPE_SCHEMA_VERSION = 2
+PAPER_ANTENNA1_NAME = "paper_2024_antenna1_wideband_monopole"
+PAPER_ANTENNA1_PHYSICS_REVISION = 2
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -27,6 +29,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "antenna": {
         "schema_version": 2,
+        "name": PAPER_ANTENNA1_NAME,
+        "physics_revision": PAPER_ANTENNA1_PHYSICS_REVISION,
         "type": "wideband_cpw_monopole",
         "variables": {
             "Rx": {
@@ -475,6 +479,14 @@ def validate_config(config: Mapping[str, Any]) -> None:
     version = int(config.get("schema_version", 1))
     if version > SUPPORTED_CONFIG_SCHEMA_VERSION:
         raise ValueError(f"Unsupported config schema version: {version}")
+    antenna = config["antenna"]
+    if antenna.get("name") == PAPER_ANTENNA1_NAME and int(
+        antenna.get("physics_revision", 0)
+    ) < PAPER_ANTENNA1_PHYSICS_REVISION:
+        raise ValueError(
+            "检测到论文 Antenna 1 的旧物理配方：旧版本错误地把 Rx/Ry 当作完整轴长，"
+            "且波导端口缺少空气区域。请使用 v2.5.1 或更新版本的内置论文配置重新保存工作目录。"
+        )
     variables = variable_specs(config)
     if not variables:
         raise ValueError("antenna.variables must contain at least one design variable")
@@ -482,7 +494,7 @@ def validate_config(config: Mapping[str, Any]) -> None:
         bounds = spec["bounds"]
         if float(bounds[0]) >= float(bounds[1]):
             raise ValueError(f"Invalid bounds for {name}: {bounds}")
-    geometry = config["antenna"].get("geometry")
+    geometry = antenna.get("geometry")
     if geometry is not None:
         if not isinstance(geometry.get("operations"), list) or not geometry["operations"]:
             raise ValueError("antenna.geometry.operations must be a non-empty list")

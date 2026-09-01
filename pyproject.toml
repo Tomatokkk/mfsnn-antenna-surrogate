@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mfsnn-antenna-surrogate"
-version = "2.5.0"
+version = "2.5.1"
 description = "CST 2025 multifidelity antenna simulation and MFSNN training pipeline"
 readme = "README.md"
 requires-python = ">=3.9"

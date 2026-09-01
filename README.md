@@ -79,7 +79,7 @@ train.py                    原 FakeSimulator 最小示例
 
 第一副天线的完整结构配方在 `configs/antennas/paper_2024_antenna1_wideband_monopole.json`。以后从其他论文新增天线时，优先新增配方而不是修改 CST worker。配方支持任意数量的设计变量，以及长方体、z 轴圆柱、任意平面多边形、椭圆、实体布尔运算、介质、开放边界和波导端口。详细格式与能力边界见 `docs/antenna_recipe_schema.md`。
 
-> v2.5.0 物理模型修正：早期版本把 `Rx/Ry` 当作完整轴长，并且端口没有包含足够的空气区域；这批数据会得到接近 0 dB 的错误平坦曲线。旧数据和旧 `.pt` 仅保留作历史对照，不能与 v2.5.0 配方混用。请为修正配方创建新工作目录，重新确认模型、执行保真度校准并采集数据；模型中的天线指纹会阻止新旧配方误配。
+> v2.5.0 物理模型修正：早期版本把 `Rx/Ry` 当作完整轴长，并且端口没有包含足够的空气区域；这批数据会得到接近 0 dB 的错误平坦曲线。旧数据和旧 `.pt` 仅保留作历史对照，不能与修正配方混用。v2.5.1 增加物理配方版本门禁，会在 CST 启动前拒绝残留的旧工作区配方。请使用新版内置模板重新保存工作目录、确认模型、执行保真度校准并采集数据；模型中的天线指纹还会阻止新旧模型误配。
 
 ## Windows：图形界面运行 CST
 
@@ -220,7 +220,7 @@ git pull --ff-only
 
 ## 天线优化 / Antenna Optimization
 
-v2.5.0 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
+v2.5.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
 窗口移动/缩放、Matplotlib 重绘和 PSO 实时事件进行了合并限流：
 
 1. 在第 5 页连接训练好的模型；第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
@@ -276,7 +276,7 @@ Fitness 模式：
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.5.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
+输出位于 `dist\MFSNN-CST-Desktop-v2.5.1.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
 
 ## 测试
 

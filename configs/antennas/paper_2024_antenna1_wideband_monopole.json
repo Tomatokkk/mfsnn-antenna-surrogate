@@ -1,6 +1,7 @@
 {
   "schema_version": 2,
   "name": "paper_2024_antenna1_wideband_monopole",
+  "physics_revision": 2,
   "type": "declarative_planar",
   "source": {
     "title": "Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network",
