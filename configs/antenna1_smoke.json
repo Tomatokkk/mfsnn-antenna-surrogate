@@ -18,6 +18,14 @@
     "hf_designs": 1,
     "test_designs": 1
   },
+  "calibration": {
+    "reference_design": {
+      "Rx": 7.31,
+      "Ry": 9.90,
+      "Gx": 10.56,
+      "Gy": 6.39
+    }
+  },
   "frequency": {
     "start_ghz": 2.0,
     "stop_ghz": 10.0,

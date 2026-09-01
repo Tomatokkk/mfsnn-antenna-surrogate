@@ -292,6 +292,16 @@ class TestModelApprovalGate(unittest.TestCase):
 
 
 class TestFidelityCalibration(unittest.TestCase):
+    def test_paper_calibration_uses_known_reference_design(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config("configs/antenna1_smoke.json")
+            config["project"]["workspace"] = directory
+            controller = CampaignController(config)
+            tasks = controller._calibration_tasks()
+            expected = {"Rx": 7.31, "Ry": 9.90, "Gx": 10.56, "Gy": 6.39}
+            for task in tasks:
+                self.assertEqual({name: task[name] for name in expected}, expected)
+
     def test_paired_curves_report_mesh_time_correlation_and_passivity(self):
         frequencies = [2.0, 3.0, 4.0, 5.0]
         lf = pd.DataFrame(

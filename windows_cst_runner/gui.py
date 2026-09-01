@@ -358,18 +358,24 @@ class CSTCampaignApp(tk.Tk):
             box.columnconfigure(1, weight=1)
             columns.columnconfigure(index, weight=1)
         calibration = self.config_data["calibration"]
+        reference = calibration.get("reference_design", {})
+        reference_text = ", ".join(
+            f"{name}={float(value):g}" for name, value in reference.items()
+        )
         ttk.Label(
             parent,
             text=(
                 "当前通过条件：HF/LF 网格比 ≥ {mesh:g}，耗时比 ≥ {time:g}，"
                 "Re/Im 相关性均 ≥ {corr:g}，HF 至少出现一次 ≤ {resonance:g} dB 的有效共振。"
                 "超过 {count} 个设计时，未通过校准将阻止批量启动。"
+                "{reference}"
             ).format(
                 mesh=float(calibration["min_mesh_ratio"]),
                 time=float(calibration["min_time_ratio"]),
                 corr=float(calibration["min_correlation"]),
                 resonance=float(calibration["max_hf_resonance_db"]),
                 count=int(calibration["large_batch_threshold"]),
+                reference=(f" 校准参考结构：{reference_text}。" if reference_text else ""),
             ),
             foreground="#1261a0",
             wraplength=900,

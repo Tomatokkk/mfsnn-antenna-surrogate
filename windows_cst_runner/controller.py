@@ -305,9 +305,18 @@ class CampaignController:
 
     def _calibration_tasks(self) -> list[Dict[str, object]]:
         catalog = parameter_catalog(self.config)
+        reference = self.config["calibration"].get("reference_design", {})
+        bounds = variable_bounds(self.config)
         design = {
-            name: float(catalog[name]["value"]) for name in variable_names(self.config)
+            name: float(reference.get(name, catalog[name]["value"]))
+            for name in variable_names(self.config)
         }
+        for name, value in design.items():
+            lower, upper = bounds[name]
+            if not lower <= value <= upper:
+                raise ValueError(
+                    f"校准参考结构 {name}={value:g} 超出设计范围 [{lower:g}, {upper:g}]"
+                )
         token = self.calibration_fingerprint()[:16]
         return [
             {
