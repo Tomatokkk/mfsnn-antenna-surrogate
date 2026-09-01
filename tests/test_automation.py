@@ -1,0 +1,450 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import pandas as pd
+import torch
+
+from linux_mfsnn_trainer.pipeline import INPUT_COLUMNS, inspect_model_checkpoint
+from mfsnn.models import MFSNN
+from shared.campaign import build_campaign
+from shared.config import (
+    DEFAULT_CONFIG,
+    apply_parameter_selection,
+    load_config,
+    parameter_catalog,
+    save_workspace_bundle,
+    variable_names,
+    workspace_layout,
+)
+from windows_cst_runner.controller import CampaignController, evaluate_fidelity_pair
+from windows_cst_runner.cst_worker import (
+    _evaluate,
+    _geometry_history,
+    _mesh_history,
+    _parse_touchstone,
+    _port_history,
+)
+from windows_cst_runner.wsl_predictor import (
+    WSLModelPredictor,
+    compare_prediction_to_cst,
+    unc_model_path_to_linux,
+    validate_model_parameters,
+)
+
+
+class TestCampaign(unittest.TestCase):
+    def test_manifest_contains_separate_fidelity_and_test_tasks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            config = {
+                "project": {"workspace": "runs/test", "seed": 9},
+                "sampling": {"lf_designs": 3, "hf_designs": 2, "test_designs": 1},
+            }
+            path = config_dir / "test.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            loaded = load_config(path)
+            manifest = build_campaign(loaded)
+            self.assertEqual(len(manifest), 6)
+            self.assertEqual((manifest.fidelity == "lf").sum(), 3)
+            self.assertEqual((manifest.split == "test").sum(), 1)
+            self.assertTrue(manifest.task_id.is_unique)
+            self.assertTrue(manifest.Rx.between(5.0, 15.5).all())
+            self.assertTrue(manifest.Ry.between(5.0, 15.5).all())
+            self.assertTrue(manifest.Gx.between(6.0, 11.0).all())
+            self.assertTrue(manifest.Gy.between(6.0, 11.0).all())
+
+    def test_changed_ranges_require_manifest_regeneration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/test"}}), encoding="utf-8"
+            )
+            config = load_config(path)
+            build_campaign(config)
+            config["antenna"]["variables"]["Rx"]["bounds"][0] = 6.0
+            with self.assertRaises(ValueError):
+                build_campaign(config, overwrite=False)
+
+    def test_changed_fidelity_requires_new_task_ids_and_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/fidelity_change"}}),
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            original = build_campaign(config)
+            config["fidelity"]["lf"]["lines_per_wavelength"] += 1
+            with self.assertRaisesRegex(ValueError, "保真度"):
+                build_campaign(config, overwrite=False)
+            regenerated = build_campaign(config, overwrite=True)
+            self.assertNotEqual(original.task_id.iloc[0], regenerated.task_id.iloc[0])
+
+
+class TestTouchstoneContract(unittest.TestCase):
+    def test_ri_touchstone_is_converted_to_training_csv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "s11.s1p"
+            target = root / "s11.csv"
+            source.write_text("! generated\n# GHz S RI R 50\n2.0 -0.8 0.2\n2.7 0.1 0.7\n", encoding="utf-8")
+            job = {
+                "design_id": "train_lf_00000",
+                "fidelity": "lf",
+                "design": {"W": 7.5, "L": 39.0},
+            }
+            self.assertEqual(_parse_touchstone(source, target, job), 2)
+            frame = pd.read_csv(target)
+            self.assertEqual(list(frame.columns), ["design_id", "fidelity", "W", "L", "frequency", "ReS11", "ImS11"])
+            self.assertAlmostEqual(frame.ReS11.iloc[0], -0.8)
+
+    def test_touchstone_columns_follow_arbitrary_design_variables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "s11.s1p"
+            target = root / "s11.csv"
+            source.write_text("# GHz S RI R 50\n1.0 -0.4 0.3\n", encoding="utf-8")
+            job = {
+                "design_id": "custom",
+                "fidelity": "hf",
+                "design": {"radius": 12.0, "gap": 0.8, "stub": 5.5},
+            }
+            _parse_touchstone(source, target, job)
+            frame = pd.read_csv(target)
+            self.assertEqual(
+                list(frame.columns),
+                [
+                    "design_id",
+                    "fidelity",
+                    "radius",
+                    "gap",
+                    "stub",
+                    "frequency",
+                    "ReS11",
+                    "ImS11",
+                ],
+            )
+
+
+class TestDeclarativeAntennaRecipe(unittest.TestCase):
+    def test_paper_recipe_is_loaded_and_expressions_are_evaluated(self):
+        config = load_config("configs/antenna1_paper.json")
+        self.assertEqual(variable_names(config), ["Rx", "Ry", "Gx", "Gy"])
+        self.assertEqual(config["antenna"]["source"]["figure"], "Fig. 2")
+        parameters = {
+            **config["antenna"]["fixed"],
+            "Rx": 10.25,
+            "Ry": 10.25,
+            "Gx": 8.5,
+            "Gy": 8.5,
+        }
+        history = _geometry_history(config["antenna"]["geometry"], parameters)
+        self.assertIn('.Name "left_ground"', history)
+        self.assertIn('.Name "radiator"', history)
+        self.assertIn('Solid.Add "antenna:feed_strip", "antenna:radiator"', history)
+        self.assertAlmostEqual(_evaluate("Gy+H1+g+Ry", parameters), 26.05)
+        self.assertAlmostEqual(_evaluate("2*Rx", parameters), 20.5)
+        self.assertNotIn("port_ground_margin", config["antenna"]["fixed"])
+        port = _port_history(config["antenna"]["geometry"]["ports"][0], parameters)
+        self.assertIn(' .Xrange "-15.5", "15.5"', port)
+        self.assertIn(' .Zrange "-6.4", "8.035"', port)
+
+    def test_expression_language_rejects_code_execution(self):
+        with self.assertRaises(ValueError):
+            _evaluate("__import__('os').system('whoami')", {})
+
+    def test_recipe_cannot_be_opened_as_an_experiment(self):
+        with self.assertRaisesRegex(ValueError, "天线配方"):
+            load_config("configs/antennas/paper_2024_antenna1_wideband_monopole.json")
+
+    def test_workspace_bundle_keeps_config_recipe_and_outputs_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "external_workspace"
+            config = load_config("configs/antenna1_smoke.json")
+            target = save_workspace_bundle(config, destination)
+            self.assertEqual(target, destination / "configs" / "active_experiment.json")
+            loaded = load_config(target)
+            self.assertEqual(variable_names(loaded), ["Rx", "Ry", "Gx", "Gy"])
+            layout = workspace_layout(loaded)
+            for name in ("configs", "recipes", "campaign", "cst_jobs", "datasets", "calibration", "predictions", "validation", "optimization", "packages", "training", "logs"):
+                self.assertTrue(layout[name].is_dir(), name)
+            experiment = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(
+                experiment["antenna"]["recipe"],
+                "antennas/paper_2024_antenna1_wideband_monopole.json",
+            )
+            recipe = json.loads(
+                (destination / "configs" / "antennas" / "paper_2024_antenna1_wideband_monopole.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("project", recipe)
+            self.assertEqual(recipe["source"]["figure"], "Fig. 2")
+
+    def test_legacy_paper_recipe_is_rejected_before_cst_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "legacy_workspace"
+            config = load_config("configs/antenna1_smoke.json")
+            target = save_workspace_bundle(config, destination)
+            recipe_path = (
+                destination
+                / "configs"
+                / "antennas"
+                / "paper_2024_antenna1_wideband_monopole.json"
+            )
+            recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+            recipe.pop("physics_revision")
+            recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "旧物理配方"):
+                load_config(target)
+
+    def test_campaign_columns_follow_custom_variable_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "custom.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "project": {"workspace": "runs/custom"},
+                        "antenna": {
+                            "variables": {
+                                "radius": {"bounds": [8, 15], "unit": "mm"},
+                                "gap": {"bounds": [0.2, 1.2], "unit": "mm"},
+                                "stub": {"bounds": [2, 8], "unit": "mm"},
+                            },
+                            "geometry": {
+                                "operations": [
+                                    {
+                                        "op": "brick",
+                                        "name": "body",
+                                        "x": ["-radius", "radius"],
+                                        "y": ["-radius", "radius"],
+                                        "z": [0, 1],
+                                    }
+                                ]
+                            },
+                        },
+                        "sampling": {"lf_designs": 2, "hf_designs": 1, "test_designs": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            manifest = build_campaign(config)
+            for name in ("radius", "gap", "stub"):
+                self.assertIn(name, manifest.columns)
+
+    def test_parameter_selection_changes_model_inputs(self):
+        config = load_config("configs/antenna1_paper.json")
+        catalog = parameter_catalog(config)
+        selections = {
+            name: {
+                "selected": name in {"Rx", "Ry", "g"},
+                "value": spec["value"],
+                "bounds": (
+                    spec.get("bounds")
+                    if name != "g"
+                    else [0.2, 0.5]
+                ),
+            }
+            for name, spec in catalog.items()
+        }
+        apply_parameter_selection(config, selections)
+        self.assertEqual(variable_names(config), ["Rx", "Ry", "g"])
+        self.assertNotIn("g", config["antenna"]["fixed"])
+
+
+class TestModelApprovalGate(unittest.TestCase):
+    def test_approval_is_required_and_invalidated_by_antenna_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps({"project": {"workspace": "runs/gate"}}), encoding="utf-8"
+            )
+            config = load_config(path)
+            controller = CampaignController(config)
+            with self.assertRaises(RuntimeError):
+                controller.require_model_approval()
+            task = controller._preview_task()
+            preview = controller.layout["cst_jobs"] / task["task_id"]
+            preview.mkdir(parents=True)
+            (preview / "model.cst").write_bytes(b"test")
+            (preview / "status.json").write_text(
+                json.dumps({"status": "built"}), encoding="utf-8"
+            )
+            controller.approve_preview()
+            controller.require_model_approval()
+            config["antenna"]["fixed"]["g"] = 0.35
+            self.assertFalse(controller.approval_status()["approved"])
+
+
+class TestFidelityCalibration(unittest.TestCase):
+    def test_paper_calibration_uses_known_reference_design(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config("configs/antenna1_smoke.json")
+            config["project"]["workspace"] = directory
+            controller = CampaignController(config)
+            tasks = controller._calibration_tasks()
+            expected = {"Rx": 7.31, "Ry": 9.90, "Gx": 10.56, "Gy": 6.39}
+            for task in tasks:
+                self.assertEqual({name: task[name] for name in expected}, expected)
+
+    def test_paired_curves_report_mesh_time_correlation_and_passivity(self):
+        frequencies = [2.0, 3.0, 4.0, 5.0]
+        lf = pd.DataFrame(
+            {
+                "frequency": frequencies,
+                "ReS11": [-0.8, -0.3, 0.2, 0.6],
+                "ImS11": [0.1, 0.4, 0.2, -0.2],
+            }
+        )
+        hf = pd.DataFrame(
+            {
+                "frequency": frequencies,
+                "ReS11": [-0.78, -0.28, 0.21, 0.58],
+                "ImS11": [0.11, 0.38, 0.19, -0.18],
+            }
+        )
+        report, paired = evaluate_fidelity_pair(
+            lf,
+            hf,
+            {"mesh_cells": 50000, "solver_seconds": 10},
+            {"mesh_cells": 150000, "solver_seconds": 18},
+            DEFAULT_CONFIG["calibration"],
+        )
+        self.assertTrue(report["passed"])
+        self.assertEqual(len(paired), 4)
+        self.assertAlmostEqual(report["metrics"]["mesh_ratio_hf_over_lf"], 3.0)
+        self.assertAlmostEqual(report["metrics"]["time_ratio_hf_over_lf"], 1.8)
+        self.assertLessEqual(report["metrics"]["min_s11_db_hf"], -10.0)
+
+    def test_flat_passive_curve_fails_resonance_gate(self):
+        frequencies = [2.0, 3.0, 4.0, 5.0]
+        lf = pd.DataFrame({"frequency": frequencies, "ReS11": [0.92, 0.90, 0.88, 0.86], "ImS11": [0.03, 0.02, 0.01, 0.0]})
+        hf = pd.DataFrame({"frequency": frequencies, "ReS11": [0.90, 0.88, 0.86, 0.84], "ImS11": [0.03, 0.02, 0.01, 0.0]})
+        report, _ = evaluate_fidelity_pair(
+            lf,
+            hf,
+            {"mesh_cells": 50000, "solver_seconds": 10},
+            {"mesh_cells": 150000, "solver_seconds": 18},
+            DEFAULT_CONFIG["calibration"],
+        )
+        self.assertFalse(report["passed"])
+        self.assertFalse(report["checks"]["hf_resonance"])
+
+    def test_explicit_cst_mesh_settings_separate_lf_and_hf(self):
+        lf = _mesh_history(DEFAULT_CONFIG["fidelity"]["lf"])
+        hf = _mesh_history(DEFAULT_CONFIG["fidelity"]["hf"])
+        self.assertIn('With MeshSettings', lf)
+        self.assertIn('.Set "StepsPerWaveNear", "14"', lf)
+        self.assertIn('.Set "StepsPerBoxNear", "12"', lf)
+        self.assertIn('.Set "StepsPerWaveNear", "25"', hf)
+        self.assertIn('.Set "StepsPerBoxNear", "20"', hf)
+
+    def test_large_campaign_requires_current_calibration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "configs"
+            config_dir.mkdir()
+            path = config_dir / "test.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "project": {"workspace": "runs/calibration_gate"},
+                        "sampling": {"lf_designs": 4, "hf_designs": 2, "test_designs": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            controller = CampaignController(load_config(path))
+            with self.assertRaisesRegex(RuntimeError, "保真度校准"):
+                controller.require_fidelity_calibration()
+
+
+class TestPaperInputShape(unittest.TestCase):
+    def test_model_accepts_four_geometry_variables_and_frequency(self):
+        model = MFSNN(input_dim=len(INPUT_COLUMNS))
+        self.assertEqual(tuple(model(torch.zeros(5, 5)).shape), (5, 2))
+
+
+class TestWSLModelPrediction(unittest.TestCase):
+    def test_model_metadata_and_parameter_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.pt"
+            model = MFSNN(input_dim=5)
+            antenna = DEFAULT_CONFIG["antenna"]
+            checkpoint = {
+                "model_state_dict": model.state_dict(),
+                "input_scaler": {"mean": [0] * 5, "scale": [1] * 5},
+                "hf_target_scaler": {"mean": [0, 0], "scale": [1, 1]},
+                "input_columns": ["Rx", "Ry", "Gx", "Gy", "frequency"],
+                "target_columns": ["ReS11", "ImS11"],
+                "lf_hidden": [64, 64, 32],
+                "hf_hidden": [64, 32],
+                "frequency": DEFAULT_CONFIG["frequency"],
+                "antenna": antenna,
+            }
+            torch.save(checkpoint, path)
+            metadata = inspect_model_checkpoint(path)
+            self.assertEqual(metadata["design_columns"], ["Rx", "Ry", "Gx", "Gy"])
+            values = validate_model_parameters(
+                metadata, {"Rx": 10, "Ry": 10, "Gx": 8, "Gy": 8}
+            )
+            self.assertEqual(values["Rx"], 10.0)
+            with self.assertRaisesRegex(ValueError, "禁止外推"):
+                validate_model_parameters(
+                    metadata, {"Rx": 16, "Ry": 10, "Gx": 8, "Gy": 8}
+                )
+
+    def test_prediction_and_cst_curves_are_aligned_and_scored(self):
+        prediction = pd.DataFrame(
+            {
+                "frequency": [2.0, 3.0, 4.0],
+                "PredReS11": [-0.5, -0.3, -0.1],
+                "PredImS11": [0.2, 0.1, 0.0],
+            }
+        )
+        cst = pd.DataFrame(
+            {
+                "frequency": [2.0, 2.5, 3.0, 3.5, 4.0],
+                "ReS11": [-0.5, -0.4, -0.3, -0.2, -0.1],
+                "ImS11": [0.2, 0.15, 0.1, 0.05, 0.0],
+            }
+        )
+        combined, metrics = compare_prediction_to_cst(prediction, cst)
+        self.assertEqual(len(combined), 3)
+        self.assertAlmostEqual(metrics["rmse"], 0.0)
+        self.assertAlmostEqual(metrics["mae"], 0.0)
+
+    def test_wsl_unc_model_path_is_converted(self):
+        value = unc_model_path_to_linux(
+            r"\\wsl.localhost\CentOS8\home\pota\model.pt", "CentOS8"
+        )
+        self.assertEqual(value, "/home/pota/model.pt")
+
+    def test_wsl_python_path_can_be_configured_independently(self):
+        predictor = WSLModelPredictor(
+            "CentOS8",
+            "/home/pota/project",
+            "/home/pota/model.pt",
+            "/opt/venv/bin/python",
+        )
+        self.assertEqual(predictor.python_path, "/opt/venv/bin/python")
+        self.assertEqual(predictor.launcher_path, "/home/pota/project/linux_train.py")
+
+
+if __name__ == "__main__":
+    unittest.main()

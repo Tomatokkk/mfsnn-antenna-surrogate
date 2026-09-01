@@ -1,0 +1,170 @@
+{
+  "schema_version": 2,
+  "name": "paper_2024_antenna1_wideband_monopole",
+  "physics_revision": 2,
+  "type": "declarative_planar",
+  "source": {
+    "title": "Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network",
+    "section": "III-A. Wideband Monopole Antenna",
+    "figure": "Fig. 2",
+    "assumptions": [
+      "Rx and Ry are interpreted as ellipse semi-axes. This is consistent with the bounds: 2*Rx_max = W = 31 mm and, at Gy_min, Gy+H1+g+2*Ry_max = L = 44.3 mm.",
+      "The paper labels the CPW clearance g but does not report its value; g = 0.3 mm is a configurable engineering assumption informed by the cited antenna family.",
+      "The paper does not report copper thickness or dielectric loss tangent; metal_thickness = 0.035 mm and loss_tangent = 0.02 are configurable engineering assumptions.",
+      "The small connection_overlap and waveguide-port air margin are implementation parameters and should be checked during the pilot CST calibration."
+    ]
+  },
+  "parameters": {
+    "Rx": {
+      "value": 10.25,
+      "bounds": [5.0, 15.5],
+      "unit": "mm",
+      "description": "horizontal semi-axis of the elliptical radiator",
+      "source": "paper",
+      "selected": true
+    },
+    "Ry": {
+      "value": 10.25,
+      "bounds": [5.0, 15.5],
+      "unit": "mm",
+      "description": "vertical semi-axis of the elliptical radiator",
+      "source": "paper",
+      "selected": true
+    },
+    "Gx": {
+      "value": 8.5,
+      "bounds": [6.0, 11.0],
+      "unit": "mm",
+      "description": "width of each CPW ground section",
+      "source": "paper",
+      "selected": true
+    },
+    "Gy": {
+      "value": 8.5,
+      "bounds": [6.0, 11.0],
+      "unit": "mm",
+      "description": "height of the straight CPW ground section",
+      "source": "paper",
+      "selected": true
+    },
+    "epsilon_r": {"value": 4.2, "unit": "", "description": "substrate relative permittivity", "source": "paper", "selected": false},
+    "substrate_thickness": {"value": 1.6, "unit": "mm", "description": "substrate thickness h", "source": "paper", "selected": false},
+    "H1": {"value": 7.0, "unit": "mm", "description": "ground chamfer height", "source": "paper", "selected": false},
+    "w1": {"value": 3.0, "unit": "mm", "description": "ground chamfer horizontal projection", "source": "paper", "selected": false},
+    "w0": {"value": 1.6, "unit": "mm", "description": "50-ohm CPW center-strip width", "source": "paper", "selected": false},
+    "board_width": {"value": 31.0, "unit": "mm", "description": "substrate width W", "source": "paper", "selected": false},
+    "board_length": {"value": 44.3, "unit": "mm", "description": "substrate length L", "source": "paper", "selected": false},
+    "g": {"value": 0.3, "unit": "mm", "description": "CPW and radiator-to-ground clearance", "source": "engineering_assumption", "selected": false},
+    "loss_tangent": {"value": 0.02, "unit": "", "description": "substrate dielectric loss tangent", "source": "engineering_assumption", "selected": false},
+    "metal_thickness": {"value": 0.035, "unit": "mm", "description": "top-metal thickness", "source": "engineering_assumption", "selected": false},
+    "connection_overlap": {"value": 0.15, "unit": "mm", "description": "feed-to-ellipse overlap used to guarantee a single conductor", "source": "implementation_assumption", "selected": false},
+    "port_air_margin_factor": {"value": 4.0, "unit": "", "description": "waveguide-port air margin measured in substrate thicknesses", "source": "implementation_assumption", "selected": false}
+  },
+  "variables": {
+    "Rx": {"bounds": [5.0, 15.5], "unit": "mm", "description": "horizontal semi-axis of the elliptical radiator"},
+    "Ry": {"bounds": [5.0, 15.5], "unit": "mm", "description": "vertical semi-axis of the elliptical radiator"},
+    "Gx": {"bounds": [6.0, 11.0], "unit": "mm", "description": "width of each CPW ground section"},
+    "Gy": {"bounds": [6.0, 11.0], "unit": "mm", "description": "height of the straight CPW ground section"}
+  },
+  "fixed": {
+    "epsilon_r": 4.2,
+    "substrate_thickness": 1.6,
+    "H1": 7.0,
+    "w1": 3.0,
+    "w0": 1.6,
+    "board_width": 31.0,
+    "board_length": 44.3,
+    "g": 0.3,
+    "loss_tangent": 0.02,
+    "metal_thickness": 0.035,
+    "connection_overlap": 0.15,
+    "port_air_margin_factor": 4.0
+  },
+  "geometry": {
+    "schema_version": 2,
+    "units": "mm",
+    "description": "Fig. 2 wideband CPW-fed elliptical monopole with chamfered ground",
+    "materials": [
+      {"name": "MFSNN_Substrate", "kind": "dielectric", "epsilon_r": "epsilon_r", "loss_tangent": "loss_tangent"}
+    ],
+    "operations": [
+      {
+        "op": "brick",
+        "name": "substrate",
+        "component": "antenna",
+        "material": "MFSNN_Substrate",
+        "x": ["-board_width/2", "board_width/2"],
+        "y": [0, "board_length"],
+        "z": [0, "substrate_thickness"]
+      },
+      {
+        "op": "polygon",
+        "name": "left_ground",
+        "component": "antenna",
+        "material": "PEC",
+        "points": [
+          ["-(w0/2+g+Gx)", 0],
+          ["-(w0/2+g)", 0],
+          ["-(w0/2+g)", "Gy+H1"],
+          ["-(w0/2+g+Gx-w1)", "Gy+H1"],
+          ["-(w0/2+g+Gx)", "Gy"]
+        ],
+        "z": ["substrate_thickness", "substrate_thickness+metal_thickness"]
+      },
+      {
+        "op": "polygon",
+        "name": "right_ground",
+        "component": "antenna",
+        "material": "PEC",
+        "points": [
+          ["w0/2+g", 0],
+          ["w0/2+g+Gx", 0],
+          ["w0/2+g+Gx", "Gy"],
+          ["w0/2+g+Gx-w1", "Gy+H1"],
+          ["w0/2+g", "Gy+H1"]
+        ],
+        "z": ["substrate_thickness", "substrate_thickness+metal_thickness"]
+      },
+      {
+        "op": "brick",
+        "name": "feed_strip",
+        "component": "antenna",
+        "material": "PEC",
+        "x": ["-w0/2", "w0/2"],
+        "y": [0, "Gy+H1+g+connection_overlap"],
+        "z": ["substrate_thickness", "substrate_thickness+metal_thickness"]
+      },
+      {
+        "op": "ellipse",
+        "name": "radiator",
+        "component": "antenna",
+        "material": "PEC",
+        "center": [0, "Gy+H1+g+Ry"],
+        "diameter_x": "2*Rx",
+        "diameter_y": "2*Ry",
+        "segments": 96,
+        "z": ["substrate_thickness", "substrate_thickness+metal_thickness"]
+      },
+      {"op": "add", "target": "antenna:feed_strip", "tool": "antenna:radiator"}
+    ],
+    "boundaries": {
+      "xmin": "expanded open",
+      "xmax": "expanded open",
+      "ymin": "expanded open",
+      "ymax": "expanded open",
+      "zmin": "expanded open",
+      "zmax": "expanded open"
+    },
+    "ports": [
+      {
+        "kind": "waveguide",
+        "number": 1,
+        "orientation": "ymin",
+        "modes": 1,
+        "x": ["-board_width/2", "board_width/2"],
+        "y": [0, 0],
+        "z": ["-port_air_margin_factor*substrate_thickness", "(1+port_air_margin_factor)*substrate_thickness+metal_thickness"]
+      }
+    ]
+  }
+}

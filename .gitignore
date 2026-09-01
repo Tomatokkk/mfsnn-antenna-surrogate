@@ -5,3 +5,10 @@ __pycache__/
 venv/
 .matplotlib/
 outputs/*.pt
+runs/
+dist/
+build/
+*.spec
+.venv-linux/
+*.egg-info/
+tmp/
