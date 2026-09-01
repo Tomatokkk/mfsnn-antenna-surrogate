@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from windows_cst_runner.tk_performance import debounce_matplotlib_resize
+from windows_cst_runner.gui import _overlay_settings
 
 
 class _FakeWidget:
@@ -40,6 +41,20 @@ class _FakeCanvas:
 
 
 class TestTkPlotPerformance(unittest.TestCase):
+    def test_legacy_settings_overlay_keeps_new_defaults(self):
+        base = {
+            "sampling": {"lf_designs": 2, "hf_designs": 1},
+            "calibration": {"reference_design": {"Rx": 7.31}, "min_correlation": 0.8},
+        }
+        legacy = {
+            "sampling": {"lf_designs": 40},
+            "calibration": {"min_correlation": 0.9},
+        }
+        merged = _overlay_settings(base, legacy)
+        self.assertEqual(merged["sampling"], {"lf_designs": 40, "hf_designs": 1})
+        self.assertEqual(merged["calibration"]["reference_design"], {"Rx": 7.31})
+        self.assertEqual(merged["calibration"]["min_correlation"], 0.9)
+
     def test_matplotlib_resize_keeps_only_the_latest_window_size(self):
         canvas = _FakeCanvas()
         debounce_matplotlib_resize(canvas, delay_ms=180)

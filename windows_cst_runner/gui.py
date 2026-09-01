@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import copy
 import os
 import queue
 import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Union
+from typing import Mapping, Union
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -20,6 +21,7 @@ from shared.config import (
     load_config,
     parameter_catalog,
     save_workspace_bundle,
+    validate_config,
     workspace_layout,
     workspace_path,
 )
@@ -32,6 +34,17 @@ from .wsl_predictor import (
     validate_model_config,
     validate_model_parameters,
 )
+
+
+def _overlay_settings(base, override):
+    """Merge safe experiment settings while retaining new template defaults."""
+    result = dict(base) if isinstance(base, Mapping) else {}
+    for key, value in override.items():
+        if isinstance(value, Mapping) and isinstance(result.get(key), Mapping):
+            result[key] = _overlay_settings(result[key], value)
+        else:
+            result[key] = value
+    return result
 
 
 class CSTCampaignApp(tk.Tk):
@@ -61,9 +74,35 @@ class CSTCampaignApp(tk.Tk):
             failed_path = self.config_path
             self.config_path = Path(config_path).resolve()
             self.config_data = load_config(self.config_path)
+            try:
+                with failed_path.open("r", encoding="utf-8") as handle:
+                    legacy_experiment = json.load(handle)
+                migrated_config = copy.deepcopy(self.config_data)
+                for section in (
+                    "project",
+                    "cst",
+                    "frequency",
+                    "sampling",
+                    "fidelity",
+                    "calibration",
+                    "transfer",
+                    "training",
+                ):
+                    supplied = legacy_experiment.get(section)
+                    if isinstance(supplied, Mapping):
+                        migrated_config[section] = _overlay_settings(
+                            migrated_config.get(section, {}), supplied
+                        )
+                validate_config(migrated_config)
+                self.config_data = migrated_config
+            except (OSError, ValueError, TypeError):
+                # The bundled template remains safe even when old non-antenna
+                # settings are unreadable; the user can re-enter them in GUI.
+                pass
             self.startup_config_warning = (
                 f"上次实验配置未加载：{failed_path}\n\n{error}\n\n"
-                "程序已改用新版内置 Antenna 1 配方。请检查工作目录和参数，"
+                "程序已改用新版内置 Antenna 1 配方，并尽量保留采样/频率设置。"
+                "请检查工作目录和参数，"
                 "点击“保存配置”后重新构建并确认预览模型。"
             )
         if not str(self.config_data["project"].get("workspace", "")).strip():
