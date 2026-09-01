@@ -71,6 +71,7 @@ def main(argv=None):
     predict_parser.add_argument("--output", default="prediction.csv")
     inspect_parser = subparsers.add_parser("inspect-model")
     inspect_parser.add_argument("--model", required=True)
+    subparsers.add_parser("trainer-doctor")
     serve_parser = subparsers.add_parser("serve-model")
     serve_parser.add_argument("--model", required=True)
     args = parser.parse_args(argv)
@@ -80,10 +81,11 @@ def main(argv=None):
             config["project"]["workspace"] = args.workspace
         train_campaign(config)
     elif args.command == "unpack":
-        config = load_config(args.config)
         if args.workspace:
-            config["project"]["workspace"] = args.workspace
-        _unpack(Path(args.package), workspace_path(config))
+            destination = Path(args.workspace)
+        else:
+            destination = workspace_path(load_config(args.config))
+        _unpack(Path(args.package), destination)
     elif args.command == "predict":
         parameters = _prediction_parameters(args.param, args.W, args.L)
         frame = predict_curve(args.model, parameters, args.output)
@@ -92,6 +94,20 @@ def main(argv=None):
         from .pipeline import inspect_model_checkpoint
 
         print(json.dumps(inspect_model_checkpoint(args.model), ensure_ascii=False))
+    elif args.command == "trainer-doctor":
+        import torch
+
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "torch_version": torch.__version__,
+                    "cuda_available": torch.cuda.is_available(),
+                    "device": "cuda" if torch.cuda.is_available() else "cpu",
+                },
+                ensure_ascii=False,
+            )
+        )
     elif args.command == "serve-model":
         from optimization.mfsnn_surrogate import serve_model
 

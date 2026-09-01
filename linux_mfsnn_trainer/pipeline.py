@@ -147,6 +147,14 @@ def _validate_frame(frame: pd.DataFrame, label: str, input_columns) -> None:
         raise ValueError(f"{label} dataset contains NaN values")
 
 
+def _validate_design_count(frame: pd.DataFrame, label: str, expected: int) -> None:
+    actual = int(frame["design_id"].nunique())
+    if actual != int(expected):
+        raise ValueError(
+            f"{label} dataset contains {actual} designs, but configuration requires {int(expected)}"
+        )
+
+
 def _uniform_frequency_subset(frame: pd.DataFrame, n_points: int) -> pd.DataFrame:
     """Keep an equal-position subset of every complete frequency curve."""
     curves = []
@@ -177,6 +185,9 @@ def train_campaign(config: Mapping) -> dict:
     _validate_frame(lf_frame, "LF", input_columns)
     _validate_frame(hf_frame, "HF", input_columns)
     _validate_frame(test_frame, "test", input_columns)
+    _validate_design_count(lf_frame, "LF", config["sampling"]["lf_designs"])
+    _validate_design_count(hf_frame, "HF", config["sampling"]["hf_designs"])
+    _validate_design_count(test_frame, "test", config["sampling"]["test_designs"])
     training_points = int(config["frequency"]["training_points"])
     lf_frame = _uniform_frequency_subset(lf_frame, training_points)
     hf_frame = _uniform_frequency_subset(hf_frame, training_points)

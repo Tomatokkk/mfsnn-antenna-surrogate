@@ -102,7 +102,7 @@ python -m venv .venv
 7. 在 CST 中检查几何、材料、端口和边界，确认无误后点击“确认模型正确”。
 8. 点击“保真度校准”。默认实测参数为 LF `14/12/-30 dB`、HF `25/20/-40 dB`；Antenna 1 使用论文响应对比结构 `Rx=7.31, Ry=9.90, Gx=10.56, Gy=6.39` 作为端口/保真度探针，报告通过后再扩大样本数。
 9. 点击“开始/续跑仿真”。当设计总数超过 4 时，当前配置没有通过校准会自动暂停启动。
-10. 在“数据预览”页检查 Re(S11) 和 Im(S11)，然后打包并传入 Linux。
+10. 在“数据预览”页检查 Re(S11) 和 Im(S11)。进入第 5 页即可一键打包、导入 WSL 并训练，不再需要手工复制压缩包。
 
 “打开配置”只能打开实验配置，例如工作目录中的 `configs/active_experiment.json`。`configs/antennas` 下的文件是结构配方，程序会拒绝把它当成实验配置打开，避免覆盖论文原始结构。
 
@@ -166,17 +166,35 @@ bash scripts/install_linux.sh
 source .venv-linux/bin/activate
 ```
 
-将 Windows 数据包解压到配置对应的工作目录：
+### 推荐：Windows GUI 一键训练（v2.6.0）
+
+完成 CST 批量仿真后，进入第 5 页“WSL 一键训练”：
+
+1. WSL 发行版填写 `CentOS8`。
+2. Linux 项目目录填写 `/home/pota/mfsnn-antenna-surrogate`。
+3. Linux Python 路径填写实际虚拟环境，例如 `/mnt/c/Users/Administrator/Documents/ChatGPT/ann/.venv-linux/bin/python`。
+4. Linux 训练工作区填写一个本次实验专用目录，例如 `/home/pota/mfsnn-data/ann_cpw_200_20_50`。
+5. 先点“检查 WSL 训练环境”，通过后点“打包当前数据并开始训练”。
+
+程序会自动检查 `lf_dataset.csv`、`hf_dataset.csv` 和 `test_dataset.csv`，生成带 SHA-256 校验的数据包，通过 `/mnt/<盘符>/...` 让 WSL 直接读取，随后执行解包、LFNN 训练、冻结 LFNN、HFNN1/HFNN2 训练和测试评估。完成后自动显示 RMSE/MAE，并把新模型连接到第 6 页；第 7 页可直接用该模型做 PSO 优化。
+
+训练过程不会阻塞 GUI，日志会实时显示；“停止训练”会终止当前 Linux 训练进程。中断后的输出目录可能不完整，重新点击训练即可覆盖完整模型成果。
+
+### 备用：Linux 命令行训练
+
+将 Windows 数据包解压到指定的 Linux 工作目录：
 
 ```bash
 python linux_train.py unpack /data/mfsnn/incoming/antenna1_wideband_monopole_paper_*.tar.gz \
-  --config configs/antenna1_paper.json --workspace /data/mfsnn/antenna1
+  --workspace /data/mfsnn/antenna1
 ```
 
 训练：
 
 ```bash
-python linux_train.py train --config configs/antenna1_paper.json --workspace /data/mfsnn/antenna1
+python linux_train.py train \
+  --config /data/mfsnn/antenna1/configs/active_experiment.json \
+  --workspace /data/mfsnn/antenna1
 ```
 
 训练完成后打开：
@@ -202,7 +220,7 @@ python linux_train.py predict \
 
 ## Windows 界面调用 WSL 模型
 
-v2.3.0 的第 5 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
+v2.6.0 的第 6 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
 
 1. 填写 WSL 发行版（例如 `CentOS8`）、Linux 项目目录、虚拟环境的 `bin/python` 路径和 `.pt` 的 Linux 路径。Python 不在项目目录时也可以直接指定，例如 `/mnt/c/.../.venv-linux/bin/python`。
 2. 点击“连接并读取模型”，程序会读取训练参数、边界和频率设置。
@@ -220,10 +238,10 @@ git pull --ff-only
 
 ## 天线优化 / Antenna Optimization
 
-v2.5.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
+v2.6.0 的第 7 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
 窗口移动/缩放、Matplotlib 重绘和 PSO 实时事件进行了合并限流：
 
-1. 在第 5 页连接训练好的模型；第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
+1. 第 5 页训练完成后会自动连接模型；也可以在第 6 页手工连接已有模型。第 7 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
 2. 勾选参与优化的参数，设置上下限和未优化参数的 baseline。PSO 参数不允许超出模型训练域；显式勾选并再次确认后才允许外推。
 3. 设置目标频段、目标 S11、fitness 模式、粒子数、迭代数、`w/c1/c2`、随机种子和 Top-N。
 4. 点击 `Start Optimization`，实时查看全局最佳 fitness、参数、收敛曲线和 S11；支持 Pause/Resume 和安全停止。
@@ -276,7 +294,7 @@ Fitness 模式：
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.5.1.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；模型推理由 WSL 中常驻的 PyTorch 模型服务完成，PSO 过程中不会重复加载 `.pt`。
+输出位于 `dist\MFSNN-CST-Desktop-v2.6.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；训练与模型推理由 WSL 中的 PyTorch 环境完成，PSO 过程中不会重复加载 `.pt`。
 
 ## 测试
 

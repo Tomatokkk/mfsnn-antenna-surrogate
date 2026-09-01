@@ -34,6 +34,7 @@ from .wsl_predictor import (
     validate_model_config,
     validate_model_parameters,
 )
+from .wsl_trainer import WSLTrainer, WSLTrainingSettings, validate_training_datasets
 
 
 def _overlay_settings(base, override):
@@ -50,7 +51,7 @@ def _overlay_settings(base, override):
 class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
-        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.5.1")
+        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.6.0")
         self.geometry("1280x820")
         self.minsize(1000, 700)
         self.settings_path = Path(
@@ -121,6 +122,7 @@ class CSTCampaignApp(tk.Tk):
         self.prediction_parameters = None
         self.prediction_output_path = None
         self.optimization_tab = None
+        self.wsl_trainer = None
         self._window_interaction_active = False
         self._window_interaction_job = None
         self._configure_style()
@@ -167,7 +169,7 @@ class CSTCampaignApp(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
         header.pack(fill="x")
-        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.5.1", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.6.0", style="Title.TLabel").pack(side="left")
         ttk.Button(header, text="打开配置", command=self._choose_config).pack(side="right", padx=4)
         ttk.Button(header, text="保存配置", command=self._save_form).pack(side="right", padx=4)
 
@@ -177,18 +179,21 @@ class CSTCampaignApp(tk.Tk):
         simulation = ttk.Frame(notebook, padding=12)
         results = ttk.Frame(notebook, padding=12)
         fidelity = ttk.Frame(notebook, padding=12)
+        training = ttk.Frame(notebook, padding=12)
         prediction = ttk.Frame(notebook, padding=12)
         optimization = ttk.Frame(notebook, padding=10)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
         notebook.add(results, text="3. 数据预览")
         notebook.add(fidelity, text="4. 保真度设置")
-        notebook.add(prediction, text="5. 模型预测与 CST 对比")
-        notebook.add(optimization, text="6. 天线优化 / Antenna Optimization")
+        notebook.add(training, text="5. WSL 一键训练")
+        notebook.add(prediction, text="6. 模型预测与 CST 对比")
+        notebook.add(optimization, text="7. 天线优化 / Antenna Optimization")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
         self._build_results_tab(results)
         self._build_fidelity_tab(fidelity)
+        self._build_training_tab(training)
         self._build_prediction_tab(prediction)
         self.optimization_tab = OptimizationTab(optimization, self)
 
@@ -420,6 +425,75 @@ class CSTCampaignApp(tk.Tk):
             wraplength=900,
         ).pack(anchor="w", pady=(16, 0))
 
+    def _build_training_tab(self, parent):
+        ttk.Label(
+            parent,
+            text=(
+                "仿真数据完成后，可在这里一键打包并调用 WSL2 中的 PyTorch 环境训练。"
+                "训练完成后，新模型会自动连接到下一页。"
+            ),
+            foreground="#52606d",
+        ).pack(anchor="w", pady=(0, 10))
+
+        settings = ttk.LabelFrame(
+            parent, text="WSL 训练环境", style="Section.TLabelframe", padding=10
+        )
+        settings.pack(fill="x", pady=(0, 8))
+        fields = (
+            ("WSL 发行版", "train_wsl_distribution"),
+            ("Linux 项目目录", "train_wsl_project_dir"),
+            ("Linux Python 路径", "train_wsl_python_path"),
+            ("Linux 训练工作区", "train_linux_workspace"),
+            ("Windows 数据包", "train_package_path"),
+        )
+        for row, (label, key) in enumerate(fields):
+            self._field(settings, row, label, key, width=66)
+        ttk.Button(
+            settings, text="选择数据包…", command=self._choose_training_package
+        ).grid(row=4, column=2, padx=(8, 0), pady=4)
+        settings.columnconfigure(1, weight=1)
+
+        actions = ttk.Frame(parent)
+        actions.pack(fill="x", pady=(2, 8))
+        self.training_check_button = ttk.Button(
+            actions, text="检查 WSL 训练环境", command=self._check_wsl_training
+        )
+        self.training_check_button.pack(side="left", padx=(0, 6))
+        self.training_start_button = ttk.Button(
+            actions,
+            text="打包当前数据并开始训练",
+            command=lambda: self._start_wsl_training(package_current=True),
+            style="Accent.TButton",
+        )
+        self.training_start_button.pack(side="left", padx=6)
+        ttk.Button(
+            actions,
+            text="使用已选数据包训练",
+            command=lambda: self._start_wsl_training(package_current=False),
+        ).pack(side="left", padx=6)
+        self.training_stop_button = ttk.Button(
+            actions, text="停止训练", command=self._stop_wsl_training, state="disabled"
+        )
+        self.training_stop_button.pack(side="left", padx=6)
+
+        self.training_status = ttk.Label(parent, text="尚未开始训练", foreground="#1261a0")
+        self.training_status.pack(anchor="w")
+        self.training_progress = ttk.Progressbar(parent, mode="indeterminate")
+        self.training_progress.pack(fill="x", pady=(5, 8))
+        log_frame = ttk.LabelFrame(
+            parent, text="训练日志", style="Section.TLabelframe", padding=6
+        )
+        log_frame.pack(fill="both", expand=True)
+        self.training_log_text = tk.Text(
+            log_frame, height=16, wrap="word", font=("Consolas", 9), state="disabled"
+        )
+        scrollbar = ttk.Scrollbar(
+            log_frame, orient="vertical", command=self.training_log_text.yview
+        )
+        self.training_log_text.configure(yscrollcommand=scrollbar.set)
+        self.training_log_text.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
     def _build_prediction_tab(self, parent):
         connection = ttk.LabelFrame(
             parent, text="WSL 模型后端", style="Section.TLabelframe", padding=10
@@ -497,6 +571,9 @@ class CSTCampaignApp(tk.Tk):
 
     def _load_into_form(self):
         c = self.config_data
+        windows_workspace = str(c["project"].get("workspace", "")).strip()
+        workspace_name = Path(windows_workspace).name if windows_workspace else "ann_cpw"
+        default_linux_workspace = f"/home/pota/mfsnn-data/{workspace_name}"
         values = {
             "lf_designs": c["sampling"]["lf_designs"],
             "hf_designs": c["sampling"]["hf_designs"],
@@ -522,6 +599,27 @@ class CSTCampaignApp(tk.Tk):
                 "wsl_model_path",
                 "/home/pota/mfsnn-data/ann_cpw/training/outputs/mfsnn_model.pt",
             ),
+            "train_wsl_distribution": self.app_settings.get(
+                "train_wsl_distribution",
+                self.app_settings.get("wsl_distribution", "CentOS8"),
+            ),
+            "train_wsl_project_dir": self.app_settings.get(
+                "train_wsl_project_dir",
+                self.app_settings.get(
+                    "wsl_project_dir", "/home/pota/mfsnn-antenna-surrogate"
+                ),
+            ),
+            "train_wsl_python_path": self.app_settings.get(
+                "train_wsl_python_path",
+                self.app_settings.get(
+                    "wsl_python_path",
+                    "/mnt/c/Users/Administrator/Documents/ChatGPT/ann/.venv-linux/bin/python",
+                ),
+            ),
+            "train_linux_workspace": self.app_settings.get(
+                "train_linux_workspace", default_linux_workspace
+            ),
+            "train_package_path": self.app_settings.get("train_package_path", ""),
         }
         for fidelity in ("lf", "hf"):
             mesh = c["fidelity"][fidelity]
@@ -650,6 +748,144 @@ class CSTCampaignApp(tk.Tk):
                 "请选择一个工作目录。程序会把配置、CST 工程、仿真数据和训练成果放在该目录的子目录中。",
             )
             self._choose_workspace()
+
+    def _training_settings(self):
+        return WSLTrainingSettings(
+            distribution=self.variables["train_wsl_distribution"].get().strip(),
+            project_dir=self.variables["train_wsl_project_dir"].get().strip(),
+            python_path=self.variables["train_wsl_python_path"].get().strip(),
+            workspace=self.variables["train_linux_workspace"].get().strip(),
+        ).validate()
+
+    def _choose_training_package(self):
+        workspace = self.variables.get("workspace")
+        initial = Path.home()
+        if workspace and workspace.get().strip() and Path(workspace.get().strip()).is_absolute():
+            initial = Path(workspace.get().strip()) / "data" / "packages"
+        path = filedialog.askopenfilename(
+            title="选择 CST 训练数据包",
+            initialdir=str(initial),
+            filetypes=[("MFSNN 数据包", "*.tar.gz"), ("所有文件", "*.*")],
+        )
+        if path:
+            self.variables["train_package_path"].set(str(Path(path).resolve()))
+            self._write_settings(self.config_path, self.variables["workspace"].get().strip())
+
+    def _set_training_running(self, running, message):
+        self.training_status.configure(text=message)
+        self.training_check_button.configure(state="disabled" if running else "normal")
+        self.training_start_button.configure(state="disabled" if running else "normal")
+        self.training_stop_button.configure(state="normal" if running else "disabled")
+        if running:
+            self.training_progress.start(12)
+        else:
+            self.training_progress.stop()
+
+    def _check_wsl_training(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请等待当前操作结束。")
+            return
+        try:
+            settings = self._training_settings()
+        except Exception as error:
+            messagebox.showerror("训练配置错误", str(error))
+            return
+        self.wsl_trainer = WSLTrainer(
+            settings, log_callback=lambda message: self.events.put(("training_log", message))
+        )
+        self._set_training_running(True, "正在检查 WSL、PyTorch 和 GPU 环境…")
+        self.worker_thread = threading.Thread(target=self._work_check_wsl_training, daemon=True)
+        self.worker_thread.start()
+
+    def _work_check_wsl_training(self):
+        try:
+            details = self.wsl_trainer.check_environment()
+            self.events.put(("training_check_complete", details))
+        except Exception:
+            self.events.put(("training_error", traceback.format_exc()))
+
+    def _start_wsl_training(self, package_current):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请等待当前操作结束。")
+            return
+        if not self._save_form():
+            return
+        try:
+            settings = self._training_settings()
+            package_path = None
+            if package_current:
+                layout = workspace_layout(self.config_data)
+                dataset_summary = validate_training_datasets(
+                    self.config_data, layout["datasets"]
+                )
+                self.events.put(
+                    (
+                        "training_log",
+                        "数据完整性检查通过："
+                        + ", ".join(
+                            f"{name}={count} designs"
+                            for name, count in dataset_summary.items()
+                        ),
+                    )
+                )
+            else:
+                package_path = Path(self.variables["train_package_path"].get().strip())
+                if not package_path.is_file():
+                    raise FileNotFoundError("请先选择有效的 .tar.gz 数据包")
+            self.controller = CampaignController(
+                self.config_data,
+                progress_callback=lambda message, current, total: self.events.put(
+                    ("progress", message, current, total)
+                ),
+                log_callback=lambda message: self.events.put(("training_log", message)),
+            )
+            self.wsl_trainer = WSLTrainer(
+                settings,
+                log_callback=lambda message: self.events.put(("training_log", message)),
+            )
+        except Exception as error:
+            messagebox.showerror("无法开始训练", str(error))
+            return
+        self._write_settings(self.config_path, self.variables["workspace"].get().strip())
+        self._set_training_running(True, "准备训练数据…")
+        self.worker_thread = threading.Thread(
+            target=self._work_wsl_training,
+            args=(package_current, package_path),
+            daemon=True,
+        )
+        self.worker_thread.start()
+
+    def _work_wsl_training(self, package_current, package_path):
+        try:
+            if package_current:
+                self.events.put(("training_stage", "正在打包当前 CST 数据…"))
+                package_path = self.controller.package()
+            self.events.put(("training_stage", "正在 WSL 中导入数据并训练 MFSNN…"))
+            result = self.wsl_trainer.train(package_path)
+            predictor = WSLModelPredictor(
+                self.wsl_trainer.settings.distribution,
+                self.wsl_trainer.settings.project_dir,
+                result.model_path,
+                self.wsl_trainer.settings.python_path,
+            )
+            metadata = predictor.inspect_model()
+            self.events.put(("training_complete", result, predictor, metadata))
+        except Exception:
+            self.events.put(("training_error", traceback.format_exc()))
+
+    def _stop_wsl_training(self):
+        if self.wsl_trainer:
+            self.training_status.configure(text="正在停止训练…")
+            self.wsl_trainer.request_stop()
+
+    def _append_training_log(self, message):
+        self.training_log_text.configure(state="normal")
+        self.training_log_text.insert("end", str(message) + "\n")
+        line_count = int(self.training_log_text.index("end-1c").split(".")[0])
+        if line_count > 4000:
+            self.training_log_text.delete("1.0", f"{line_count - 3500}.0")
+        self.training_log_text.see("end")
+        self.training_log_text.configure(state="disabled")
 
     def _browse_wsl_model(self):
         distribution = self.variables["wsl_distribution"].get().strip() or "CentOS8"
@@ -882,6 +1118,7 @@ class CSTCampaignApp(tk.Tk):
             self.after(90, self._poll_events)
             return
         logs = []
+        training_logs = []
         optimization_logs = []
         latest_progress = None
         latest_optimization_progress = None
@@ -893,6 +1130,60 @@ class CSTCampaignApp(tk.Tk):
                 processed += 1
                 if event[0] == "log":
                     logs.append(str(event[1]))
+                elif event[0] == "training_log":
+                    training_logs.append(str(event[1]))
+                elif event[0] == "training_stage":
+                    self.training_status.configure(text=str(event[1]))
+                elif event[0] == "training_check_complete":
+                    details = event[1]
+                    device = str(details.get("device", "unknown")).upper()
+                    torch_version = details.get("torch_version", "unknown")
+                    self._set_training_running(
+                        False,
+                        f"WSL 训练环境正常 · PyTorch {torch_version} · 设备 {device}",
+                    )
+                    self._write_settings(
+                        self.config_path, self.variables["workspace"].get().strip()
+                    )
+                    messagebox.showinfo(
+                        "环境检查",
+                        f"WSL、训练程序和 PyTorch 均可正常调用。\n\n"
+                        f"PyTorch：{torch_version}\n训练设备：{device}",
+                    )
+                elif event[0] == "training_complete":
+                    result, predictor, metadata = event[1], event[2], event[3]
+                    self.variables["train_package_path"].set(str(result.package_path))
+                    self.variables["wsl_distribution"].set(
+                        self.variables["train_wsl_distribution"].get().strip()
+                    )
+                    self.variables["wsl_project_dir"].set(
+                        self.variables["train_wsl_project_dir"].get().strip()
+                    )
+                    self.variables["wsl_python_path"].set(
+                        self.variables["train_wsl_python_path"].get().strip()
+                    )
+                    self.variables["wsl_model_path"].set(result.model_path)
+                    rmse = metadata.get("validation_rmse")
+                    mae = metadata.get("validation_mae")
+                    metric_text = ""
+                    if rmse is not None and mae is not None:
+                        metric_text = f" · RMSE={float(rmse):.6f} · MAE={float(mae):.6f}"
+                    self._set_training_running(
+                        False, f"训练完成{metric_text} · 模型已自动连接到第 6 页"
+                    )
+                    self._write_settings(
+                        self.config_path, self.variables["workspace"].get().strip()
+                    )
+                    self.events.put(("wsl_model_loaded", predictor, metadata))
+                    messagebox.showinfo(
+                        "MFSNN 训练完成",
+                        f"模型：{result.model_path}\n{metric_text.lstrip(' · ')}\n\n"
+                        "现在可进入第 6 页直接预测，或进入第 7 页运行 PSO 优化。",
+                    )
+                elif event[0] == "training_error":
+                    self._set_training_running(False, "训练未完成，请查看日志最后一行")
+                    training_logs.append(str(event[1]))
+                    messagebox.showerror("训练未完成", str(event[1]).splitlines()[-1])
                 elif event[0] == "progress":
                     latest_progress = event
                 elif event[0] == "wsl_model_loaded":
@@ -1004,6 +1295,8 @@ class CSTCampaignApp(tk.Tk):
             pass
         if logs:
             self._append_log("\n".join(logs))
+        if training_logs:
+            self._append_training_log("\n".join(training_logs))
         if optimization_logs and self.optimization_tab:
             self.optimization_tab.append_log_batch(optimization_logs)
         if latest_progress:
@@ -1045,6 +1338,11 @@ class CSTCampaignApp(tk.Tk):
                 "wsl_project_dir",
                 "wsl_python_path",
                 "wsl_model_path",
+                "train_wsl_distribution",
+                "train_wsl_project_dir",
+                "train_wsl_python_path",
+                "train_linux_workspace",
+                "train_package_path",
             ):
                 if key in self.variables:
                     payload[key] = self.variables[key].get().strip()
