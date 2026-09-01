@@ -48,7 +48,24 @@ class CSTCampaignApp(tk.Tk):
         remembered = Path(str(settings.get("last_config", ""))).expanduser()
         remembered_valid = prompt_on_start and remembered.is_file()
         self.config_path = (remembered if remembered_valid else Path(config_path)).resolve()
-        self.config_data = load_config(self.config_path)
+        self.startup_config_warning = None
+        try:
+            self.config_data = load_config(self.config_path)
+        except Exception as error:
+            if not remembered_valid:
+                raise
+            # A remembered workspace can contain an obsolete recipe copied by
+            # an older executable.  Keep the application usable, but never
+            # silently run CST with that recipe: fall back to the bundled
+            # template and require the user to save/confirm it again.
+            failed_path = self.config_path
+            self.config_path = Path(config_path).resolve()
+            self.config_data = load_config(self.config_path)
+            self.startup_config_warning = (
+                f"上次实验配置未加载：{failed_path}\n\n{error}\n\n"
+                "程序已改用新版内置 Antenna 1 配方。请检查工作目录和参数，"
+                "点击“保存配置”后重新构建并确认预览模型。"
+            )
         if not str(self.config_data["project"].get("workspace", "")).strip():
             saved_workspace = str(settings.get("last_workspace", "")).strip()
             if saved_workspace and Path(saved_workspace).is_absolute():
@@ -74,8 +91,14 @@ class CSTCampaignApp(tk.Tk):
         self.after(100, self._poll_events)
         if prompt_on_start and not remembered_valid:
             self.after(250, self._prompt_config_on_start)
+        if self.startup_config_warning:
+            self.after(300, self._show_startup_config_warning)
         if prompt_on_start:
             self.after(700, self._prompt_workspace_on_start)
+
+    def _show_startup_config_warning(self):
+        messagebox.showwarning("旧实验配置已停用", self.startup_config_warning)
+        self._append_log(self.startup_config_warning)
 
     def _configure_style(self):
         style = ttk.Style(self)
