@@ -18,6 +18,7 @@
 - Linux/PyTorch MFSNN：LFNN -> 冻结 -> nonlinear HFNN1 + linear HFNN2 -> 求和输出 HF。
 - Adam、MSE、L2 regularization、early stopping、分结构验证和独立 HF 测试。
 - 输出 RMSE、MAE、预测 CSV、模型、训练曲线、HF 对比曲线和 HTML 报告。
+- 面向指定 S11 性能的全局敏感度分析：参数重要度、频率相关敏感度、FGSA 风格关键组合方向和局部 LHS 建议范围。
 - MFSNN + 标准 PSO 天线优化：动态参数维数、两种 S11 fitness、实时收敛与最佳曲线、Top-N、暂停/停止和可重复实验记录。
 - 最优候选一键进入现有 CST 2025 HF 流程，自动输出优化前后、训练集最佳、MFSNN 预测与 CST 真实 S11 对比。
 
@@ -32,6 +33,7 @@ linux_mfsnn_trainer/        Linux 训练、导入和预测
 shared/                     跨系统配置与数据协议
 mfsnn/                      MFSNN 网络和通用训练组件
 optimization/               PSO、目标函数、代理接口、优化控制器和 GUI 页面
+sensitivity/                参数敏感度、关键方向、建议范围、结果保存和 GUI 页面
 scripts/                    安装和 Windows exe 构建脚本
 tests/                      单元测试
 windows_gui.py              Windows 图形界面入口
@@ -67,6 +69,7 @@ train.py                    原 FakeSimulator 最小示例
 │   └── paired_s11.csv
 ├── data/packages/
 ├── training/outputs/
+├── results/sensitivity/<timestamp>/
 ├── results/optimization/<timestamp>/
 └── logs/
 ```
@@ -166,7 +169,7 @@ bash scripts/install_linux.sh
 source .venv-linux/bin/activate
 ```
 
-### 推荐：Windows GUI 一键训练（v2.6.1）
+### 推荐：Windows GUI 一键训练（v2.7.0）
 
 完成 CST 批量仿真后，进入第 4 页“WSL 一键训练”：
 
@@ -176,7 +179,7 @@ source .venv-linux/bin/activate
 4. Linux 训练工作区填写一个本次实验专用目录，例如 `/home/pota/mfsnn-data/ann_cpw_200_20_50`。
 5. 先点“检查 WSL 训练环境”，通过后点“打包当前数据并开始训练”。
 
-程序会自动检查 `lf_dataset.csv`、`hf_dataset.csv` 和 `test_dataset.csv`，生成带 SHA-256 校验的数据包，通过 `/mnt/<盘符>/...` 让 WSL 直接读取，随后执行解包、LFNN 训练、冻结 LFNN、HFNN1/HFNN2 训练和测试评估。完成后自动显示 RMSE/MAE，并把新模型连接到第 5 页；第 6 页可直接用该模型做 PSO 优化。
+程序会自动检查 `lf_dataset.csv`、`hf_dataset.csv` 和 `test_dataset.csv`，生成带 SHA-256 校验的数据包，通过 `/mnt/<盘符>/...` 让 WSL 直接读取，随后执行解包、LFNN 训练、冻结 LFNN、HFNN1/HFNN2 训练和测试评估。完成后自动显示 RMSE/MAE，并把新模型连接到第 5 页；第 6 页可分析敏感参数，第 7 页可直接用该模型做 PSO 优化。
 
 训练过程不会阻塞 GUI，日志会实时显示；“停止训练”会终止当前 Linux 训练进程。中断后的输出目录可能不完整，重新点击训练即可覆盖完整模型成果。
 
@@ -220,7 +223,7 @@ python linux_train.py predict \
 
 ## Windows 界面调用 WSL 模型
 
-v2.6.1 的第 5 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
+v2.7.0 的第 5 页“模型预测与 CST 对比”可以直接调用 WSL 中训练好的 `.pt`，Windows 程序本身不需要安装 PyTorch：
 
 1. 填写 WSL 发行版（例如 `CentOS8`）、Linux 项目目录、虚拟环境的 `bin/python` 路径和 `.pt` 的 Linux 路径。Python 不在项目目录时也可以直接指定，例如 `/mnt/c/.../.venv-linux/bin/python`。
 2. 点击“连接并读取模型”，程序会读取训练参数、边界和频率设置。
@@ -236,12 +239,39 @@ cd /home/pota/mfsnn-antenna-surrogate
 git pull --ff-only
 ```
 
+## 参数敏感度 / Sensitivity Analysis
+
+v2.7.0 新增第 6 页，复用第 5 页已经连接的 MFSNN，把代理模型作为黑盒性能评价器：
+
+1. 选择要分析的结构参数及范围；未勾选参数保持固定值。范围必须位于模型训练域内。
+2. 选择特定 S11 性能：目标频段最差 S11、超过目标值的惩罚、频段平均 S11，或低于目标值的平滑有效带宽。
+3. 使用 LHS 在完整参数域选取全局梯度样本，通过归一化有限差分计算 DGSM 参数重要度。因此毫米跨度不同的参数仍可公平比较。
+4. 对梯度协方差矩阵进行特征分解，输出 FGSA/主动子空间风格的关键参数组合方向；再从全域 LHS 优良候选中给出下一轮局部采样的建议范围。
+
+每次结果保存在：
+
+```text
+<workspace>/results/sensitivity/<timestamp>/
+├── config.json
+├── parameter_sensitivity.csv
+├── active_directions.csv
+├── frequency_sensitivity.csv
+├── suggested_ranges.csv
+├── elite_candidates.csv
+├── summary.json
+├── sensitivity_log.txt
+├── parameter_importance.png
+└── frequency_sensitivity.png
+```
+
+`suggested_ranges.csv` 是代理模型优良样本形成的候选 ROI，不是“全局最优一定在内”的数学证明。可靠流程应在原始全域保留少量探索样本，并用 CST HF 验证区域边界和最终结果。当前训练模型只输出 Re/Im(S11)，因此轴比和增益选项会明确提示需要先扩展 CST 数据协议与相应代理模型，不会产生伪敏感度。
+
 ## 天线优化 / Antenna Optimization
 
-v2.6.1 的第 6 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
+v2.7.0 的第 7 页实现完整的 `MFSNN → PSO → CST HF` 闭环，并对 Windows
 窗口移动/缩放、Matplotlib 重绘和 PSO 实时事件进行了合并限流：
 
-1. 第 4 页训练完成后会自动连接模型；也可以在第 5 页手工连接已有模型。第 6 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
+1. 第 4 页训练完成后会自动连接模型；也可以在第 5 页手工连接已有模型。第 7 页会自动读取模型参数、训练域、训练日期、样本数和验证 RMSE。
 2. 勾选参与优化的参数，设置上下限和未优化参数的 baseline。PSO 参数不允许超出模型训练域；显式勾选并再次确认后才允许外推。
 3. 设置目标频段、目标 S11、fitness 模式、粒子数、迭代数、`w/c1/c2`、随机种子和 Top-N。
 4. 点击 `Start Optimization`，实时查看全局最佳 fitness、参数、收敛曲线和 S11；支持 Pause/Resume 和安全停止。
@@ -294,7 +324,7 @@ Fitness 模式：
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-输出位于 `dist\MFSNN-CST-Desktop-v2.6.1.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；训练与模型推理由 WSL 中的 PyTorch 环境完成，PSO 过程中不会重复加载 `.pt`。
+输出位于 `dist\MFSNN-CST-Desktop-v2.7.0.exe`。CST 求解仍调用本机 CST 自带 Python 和有效许可证；训练与模型推理由 WSL 中的 PyTorch 环境完成，敏感度和 PSO 运行过程中不会重复加载 `.pt`。
 
 ## 测试
 

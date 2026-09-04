@@ -407,6 +407,7 @@ def workspace_layout(config: Mapping[str, Any]) -> Dict[str, Path]:
         "predictions": root / "data" / "predictions",
         "validation": root / "data" / "validation",
         "optimization": root / "results" / "optimization",
+        "sensitivity": root / "results" / "sensitivity",
         "packages": root / "data" / "packages",
         "training": root / "training" / "outputs",
         "logs": root / "logs",

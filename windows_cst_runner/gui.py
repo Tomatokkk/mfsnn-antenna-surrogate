@@ -15,6 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from optimization.gui import OptimizationTab
+from sensitivity.gui import SensitivityTab
 from shared.config import (
     apply_parameter_selection,
     initialize_workspace,
@@ -51,7 +52,7 @@ def _overlay_settings(base, override):
 class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
-        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.6.1")
+        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.7.0")
         self.geometry("1280x820")
         self.minsize(1000, 700)
         self.settings_path = Path(
@@ -122,6 +123,7 @@ class CSTCampaignApp(tk.Tk):
         self.prediction_parameters = None
         self.prediction_output_path = None
         self.optimization_tab = None
+        self.sensitivity_tab = None
         self.wsl_trainer = None
         self._window_interaction_active = False
         self._window_interaction_job = None
@@ -169,7 +171,7 @@ class CSTCampaignApp(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
         header.pack(fill="x")
-        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.6.1", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.7.0", style="Title.TLabel").pack(side="left")
         ttk.Button(header, text="打开配置", command=self._choose_config).pack(side="right", padx=4)
         ttk.Button(header, text="保存配置", command=self._save_form).pack(side="right", padx=4)
 
@@ -180,18 +182,21 @@ class CSTCampaignApp(tk.Tk):
         fidelity = ttk.Frame(notebook, padding=12)
         training = ttk.Frame(notebook, padding=12)
         prediction = ttk.Frame(notebook, padding=12)
+        sensitivity = ttk.Frame(notebook, padding=10)
         optimization = ttk.Frame(notebook, padding=10)
         notebook.add(parameters, text="1. 论文参数")
         notebook.add(simulation, text="2. 仿真任务")
         notebook.add(fidelity, text="3. 保真度设置")
         notebook.add(training, text="4. WSL 一键训练")
         notebook.add(prediction, text="5. 模型预测与 CST 对比")
-        notebook.add(optimization, text="6. 天线优化 / Antenna Optimization")
+        notebook.add(sensitivity, text="6. 参数敏感度 / Sensitivity")
+        notebook.add(optimization, text="7. 天线优化 / Antenna Optimization")
         self._build_parameters_tab(parameters)
         self._build_simulation_tab(simulation)
         self._build_fidelity_tab(fidelity)
         self._build_training_tab(training)
         self._build_prediction_tab(prediction)
+        self.sensitivity_tab = SensitivityTab(sensitivity, self)
         self.optimization_tab = OptimizationTab(optimization, self)
 
     def _field(self, parent, row, label, key, width=16):
@@ -1106,9 +1111,11 @@ class CSTCampaignApp(tk.Tk):
             return
         logs = []
         training_logs = []
+        sensitivity_logs = []
         optimization_logs = []
         latest_progress = None
         latest_optimization_progress = None
+        latest_sensitivity_progress = None
         deadline = time.perf_counter() + 0.012
         processed = 0
         try:
@@ -1165,7 +1172,7 @@ class CSTCampaignApp(tk.Tk):
                     messagebox.showinfo(
                         "MFSNN 训练完成",
                         f"模型：{result.model_path}\n{metric_text.lstrip(' · ')}\n\n"
-                        "现在可进入第 5 页直接预测，或进入第 6 页运行 PSO 优化。",
+                        "现在可进入第 5 页直接预测、第 6 页分析敏感参数，或进入第 7 页运行 PSO 优化。",
                     )
                 elif event[0] == "training_error":
                     self._set_training_running(False, "训练未完成，请查看日志最后一行")
@@ -1197,6 +1204,24 @@ class CSTCampaignApp(tk.Tk):
                     )
                     if self.optimization_tab:
                         self.optimization_tab.model_loaded(self.model_metadata)
+                    if self.sensitivity_tab:
+                        self.sensitivity_tab.model_loaded(self.model_metadata)
+                elif event[0] == "sensitivity":
+                    if self.sensitivity_tab:
+                        if event[1] == "log":
+                            sensitivity_logs.append(str(event[2]))
+                        elif event[1] == "progress":
+                            latest_sensitivity_progress = event[2]
+                        else:
+                            if sensitivity_logs:
+                                self.sensitivity_tab.append_log_batch(sensitivity_logs)
+                                sensitivity_logs.clear()
+                            if latest_sensitivity_progress is not None:
+                                self.sensitivity_tab.handle_event(
+                                    "progress", latest_sensitivity_progress
+                                )
+                                latest_sensitivity_progress = None
+                            self.sensitivity_tab.handle_event(event[1], event[2])
                 elif event[0] == "optimization":
                     if self.optimization_tab:
                         if event[1] == "log":
@@ -1284,6 +1309,8 @@ class CSTCampaignApp(tk.Tk):
             self._append_log("\n".join(logs))
         if training_logs:
             self._append_training_log("\n".join(training_logs))
+        if sensitivity_logs and self.sensitivity_tab:
+            self.sensitivity_tab.append_log_batch(sensitivity_logs)
         if optimization_logs and self.optimization_tab:
             self.optimization_tab.append_log_batch(optimization_logs)
         if latest_progress:
@@ -1292,6 +1319,8 @@ class CSTCampaignApp(tk.Tk):
             self.status_label.configure(text=f"{message} · {current}/{total}")
         if latest_optimization_progress and self.optimization_tab:
             self.optimization_tab.handle_event("progress", latest_optimization_progress)
+        if latest_sensitivity_progress and self.sensitivity_tab:
+            self.sensitivity_tab.handle_event("progress", latest_sensitivity_progress)
         self.after(60 if not self.events.empty() else 180, self._poll_events)
 
     def _append_log(self, message):
