@@ -143,7 +143,7 @@ class MorrisScreeningTab:
         domain_fields = (
             ("初始 LF", "domain_initial_samples"),
             ("自适应轮数", "domain_rounds"),
-            ("每轮反证点", "domain_infill"),
+            ("每轮范围外反证点", "domain_infill"),
             ("HF 校准点", "domain_hf_samples"),
             ("候选池", "domain_candidate_pool"),
             ("不确定度模型数", "domain_ensemble"),
