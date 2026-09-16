@@ -42,6 +42,10 @@ class MorrisSettings:
     target_s11_db: float = -10.0
     target_frequency_ghz: float = 5.0
     minimum_complete_trajectories: int = 3
+    functional_weight: float = 0.35
+    bootstrap_resamples: int = 400
+    sensitivity_coverage: float = 0.90
+    minimum_sensitive_parameters: int = 2
 
     def validate(self, parameter_bounds: Mapping[str, Sequence[float]]) -> None:
         if not parameter_bounds:
@@ -58,6 +62,14 @@ class MorrisSettings:
             raise ValueError("起始频率必须小于终止频率")
         if not self.start_ghz <= self.target_frequency_ghz <= self.stop_ghz:
             raise ValueError("目标共振频率必须位于分析频段内")
+        if not 0.0 <= float(self.functional_weight) <= 1.0:
+            raise ValueError("functional_weight 必须位于 [0, 1]")
+        if int(self.bootstrap_resamples) < 50:
+            raise ValueError("bootstrap_resamples 至少为 50")
+        if not 0.0 < float(self.sensitivity_coverage) <= 1.0:
+            raise ValueError("sensitivity_coverage 必须位于 (0, 1]")
+        if int(self.minimum_sensitive_parameters) < 1:
+            raise ValueError("minimum_sensitive_parameters 至少为 1")
         for name, limits in parameter_bounds.items():
             if len(limits) != 2 or float(limits[0]) >= float(limits[1]):
                 raise ValueError(f"{name} 的候选范围无效：{limits}")
@@ -191,7 +203,8 @@ def generate_morris_design(
     return pd.DataFrame(rows)
 
 
-def _metric(response: Mapping, settings: MorrisSettings) -> float:
+def evaluate_response_metric(response: Mapping, settings: MorrisSettings) -> float:
+    """Evaluate the configured scalar antenna objective (lower is better)."""
     frequency = np.asarray(response["frequency"], dtype=float)
     values = np.asarray(response["s11_db"], dtype=float)
     mask = (
@@ -234,7 +247,7 @@ def analyze_morris_results(
         frame = frame.sort_values("frequency")
         response = build_s11_response(frame["frequency"], frame["ReS11"], frame["ImS11"])
         response_by_design[str(design_id)] = response
-        metric_by_design[str(design_id)] = _metric(response, settings)
+        metric_by_design[str(design_id)] = evaluate_response_metric(response, settings)
 
     effects = []
     frequency_effects: Dict[str, list[np.ndarray]] = {name: [] for name in parameter_names}
@@ -283,33 +296,112 @@ def analyze_morris_results(
         )
     effects_frame = pd.DataFrame(effects)
     records = []
+    scalar_samples: Dict[str, np.ndarray] = {}
+    functional_samples: Dict[str, np.ndarray] = {}
     for name in parameter_names:
         values = effects_frame.loc[
             effects_frame["parameter"] == name, "elementary_effect"
         ].to_numpy(dtype=float)
+        curve_values = np.asarray(
+            [float(np.sqrt(np.mean(np.square(value)))) for value in frequency_effects[name]],
+            dtype=float,
+        )
+        scalar_samples[name] = np.abs(values)
+        functional_samples[name] = curve_values
         records.append(
             {
                 "parameter": name,
                 "mu": float(np.mean(values)),
                 "mu_star": float(np.mean(np.abs(values))),
                 "sigma": float(np.std(values, ddof=1)) if len(values) > 1 else 0.0,
+                "functional_mu_star": float(np.mean(curve_values)),
                 "elementary_effect_count": int(len(values)),
             }
         )
-    sensitivity = pd.DataFrame(records).sort_values("mu_star", ascending=False).reset_index(drop=True)
-    total = float(sensitivity["mu_star"].sum())
-    sensitivity["importance"] = sensitivity["mu_star"] / total if total > 1e-24 else 0.0
+    sensitivity = pd.DataFrame(records)
+    scalar_total = float(sensitivity["mu_star"].sum())
+    functional_total = float(sensitivity["functional_mu_star"].sum())
+    sensitivity["scalar_importance"] = (
+        sensitivity["mu_star"] / scalar_total if scalar_total > 1e-24 else 0.0
+    )
+    sensitivity["functional_importance"] = (
+        sensitivity["functional_mu_star"] / functional_total
+        if functional_total > 1e-24
+        else 0.0
+    )
+    weight = float(settings.functional_weight)
+    sensitivity["combined_importance"] = (
+        (1.0 - weight) * sensitivity["scalar_importance"]
+        + weight * sensitivity["functional_importance"]
+    )
+    sensitivity = sensitivity.sort_values(
+        "combined_importance", ascending=False
+    ).reset_index(drop=True)
+    total = float(sensitivity["combined_importance"].sum())
+    sensitivity["importance"] = (
+        sensitivity["combined_importance"] / total if total > 1e-24 else 0.0
+    )
     sensitivity["importance_percent"] = 100.0 * sensitivity["importance"]
     sensitivity["rank"] = np.arange(1, len(sensitivity) + 1)
     sensitivity["cumulative_importance"] = sensitivity["importance"].cumsum()
+
+    # Bootstrap the elementary-effect trajectories.  Selection probability and
+    # rank spread make the uncertainty of a short Morris run explicit instead
+    # of presenting a single random ranking as certain.
+    rng = np.random.default_rng(int(settings.random_seed) + 991)
+    bootstrap_count = int(settings.bootstrap_resamples)
+    names = list(parameter_names)
+    bootstrap_scalar = np.zeros((bootstrap_count, len(names)), dtype=float)
+    bootstrap_functional = np.zeros_like(bootstrap_scalar)
+    bootstrap_ranks = np.zeros_like(bootstrap_scalar)
+    bootstrap_selected = np.zeros_like(bootstrap_scalar, dtype=bool)
+    minimum = min(int(settings.minimum_sensitive_parameters), len(names))
+    for repeat in range(bootstrap_count):
+        for index, name in enumerate(names):
+            scalar = scalar_samples[name]
+            functional = functional_samples[name]
+            sample_index = rng.integers(0, len(scalar), size=len(scalar))
+            bootstrap_scalar[repeat, index] = float(np.mean(scalar[sample_index]))
+            bootstrap_functional[repeat, index] = float(np.mean(functional[sample_index]))
+        scalar_sum = max(float(bootstrap_scalar[repeat].sum()), 1e-24)
+        functional_sum = max(float(bootstrap_functional[repeat].sum()), 1e-24)
+        score = (
+            (1.0 - weight) * bootstrap_scalar[repeat] / scalar_sum
+            + weight * bootstrap_functional[repeat] / functional_sum
+        )
+        order = np.argsort(-score)
+        bootstrap_ranks[repeat, order] = np.arange(1, len(names) + 1)
+        cumulative = 0.0
+        for position, index in enumerate(order):
+            keep = position < minimum or cumulative < float(settings.sensitivity_coverage)
+            bootstrap_selected[repeat, index] = keep
+            cumulative += float(score[index])
+    bootstrap_frame = pd.DataFrame(
+        {
+            "parameter": names,
+            "mu_star_ci_low": np.quantile(bootstrap_scalar, 0.025, axis=0),
+            "mu_star_ci_high": np.quantile(bootstrap_scalar, 0.975, axis=0),
+            "selection_probability": np.mean(bootstrap_selected, axis=0),
+            "bootstrap_rank_mean": np.mean(bootstrap_ranks, axis=0),
+            "bootstrap_rank_std": np.std(bootstrap_ranks, axis=0, ddof=1),
+        }
+    )
+    sensitivity = sensitivity.merge(bootstrap_frame, on="parameter", how="left")
     levels = []
     for index, row in sensitivity.iterrows():
         previous = float(sensitivity.iloc[:index]["importance"].sum())
+        interaction_ratio = abs(float(row["sigma"])) / max(abs(float(row["mu_star"])), 1e-12)
+        probability = float(row["selection_probability"])
         if total <= 1e-24:
             levels.append("无法区分")
-        elif previous < 0.80 or float(row["sigma"]) > float(row["mu_star"]):
+        elif (
+            index < minimum
+            or previous < float(settings.sensitivity_coverage)
+            or interaction_ratio >= 1.0
+            or probability >= 0.60
+        ):
             levels.append("高/保留")
-        elif previous < 0.95:
+        elif probability >= 0.25:
             levels.append("中/复核")
         else:
             levels.append("低/可固定")

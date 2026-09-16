@@ -1,0 +1,19 @@
+evidence_type,benchmark,seed,expected_sensitive,selected_sensitive,sensitive_recall,known_optimum_covered,best_observed_objective,reference_objective,objective_regret,regret_limit,performance_equivalent,certificate_level,certificate_score,cv_rmse,reference_parameters,restricted_hf_parameters
+analytical_ground_truth,anisotropic_convex,3,"x,y","x,y",1.0,True,0.000376448224425531,0.0,0.000376448224425531,0.012,True,Medium,100,0.020121952465303093,,
+analytical_ground_truth,anisotropic_convex,11,"x,y","x,y",1.0,True,0.0005727018806530647,0.0,0.0005727018806530647,0.012,True,Medium,100,0.00803426328252537,,
+analytical_ground_truth,anisotropic_convex,29,"x,y","x,y",1.0,True,0.0003893398433358878,0.0,0.0003893398433358878,0.012,True,Medium,100,0.012013755433436177,,
+analytical_ground_truth,anisotropic_convex,47,"x,y","x,y",1.0,True,0.0003944665424667873,0.0,0.0003944665424667873,0.012,True,Medium,100,0.018411105754180215,,
+analytical_ground_truth,anisotropic_convex,71,"x,y","x,y",1.0,True,0.0002865581036581098,0.0,0.0002865581036581098,0.012,True,Medium,100,0.011608482858840438,,
+analytical_ground_truth,rotated_interaction_valley,3,"x,y","y,x",1.0,True,0.0002048953059112094,0.0,0.0002048953059112094,0.012,True,Medium,100,0.024736859440801166,,
+analytical_ground_truth,rotated_interaction_valley,11,"x,y","y,x",1.0,True,0.0005795019630774916,0.0,0.0005795019630774916,0.012,True,Medium,100,0.006885007215808406,,
+analytical_ground_truth,rotated_interaction_valley,29,"x,y","y,x",1.0,True,7.291925527090853e-05,0.0,7.291925527090853e-05,0.012,True,Medium,100,0.00803401177229285,,
+analytical_ground_truth,rotated_interaction_valley,47,"x,y","y,x",1.0,True,0.0003311078772910282,0.0,0.0003311078772910282,0.012,True,Medium,100,0.011106116064147664,,
+analytical_ground_truth,rotated_interaction_valley,71,"x,y","y,x",1.0,True,8.04168372025581e-05,0.0,8.04168372025581e-05,0.012,True,Medium,100,0.0172662469605956,,
+analytical_ground_truth,two_disconnected_basins,3,"x,y","y,x",1.0,True,0.0022430290870521954,0.0,0.0022430290870521954,0.015,True,Medium,100,0.02669256548176773,,
+analytical_ground_truth,two_disconnected_basins,11,"x,y","y,x",1.0,True,0.0009456198738230887,0.0,0.0009456198738230887,0.015,True,Medium,85,0.059878820733152364,,
+analytical_ground_truth,two_disconnected_basins,29,"x,y","y,x",1.0,True,0.00014229426893122321,0.0,0.00014229426893122321,0.015,True,Medium,100,0.03514350535560825,,
+analytical_ground_truth,two_disconnected_basins,47,"x,y","y,x",1.0,True,0.00855282400852088,0.0,0.00855282400852088,0.015,True,Medium,100,0.03794466760394245,,
+analytical_ground_truth,two_disconnected_basins,71,"x,y","y,x,z",1.0,True,0.0033683980594254406,0.0,0.0033683980594254406,0.015,True,Medium,100,0.0465157314011734,,
+nonlinear_multifidelity_fake_em,correlated_LF_HF_CPW,3,not_assumed,"Gx,Rx,Gy",,,42.15572714196121,42.209323820493594,0.17605540981001866,1.2662797146148077,True,Medium,80,0.5439947142935877,"{""Gx"": 6.092368838335393, ""Gy"": 6.251787770098437, ""Rx"": 5.269203054857266, ""Ry"": 5.663431163839643}","{""Gx"": 6.022927059029338, ""Gy"": 6.035693995669341, ""Rx"": 5.444565434215744, ""Ry"": 7.625000002349664}"
+nonlinear_multifidelity_fake_em,correlated_LF_HF_CPW,17,not_assumed,"Gx,Rx",,,42.55772767618917,42.209323820493594,0.0,1.2662797146148077,True,Medium,80,0.5228712048508914,"{""Gx"": 6.092368838335393, ""Gy"": 6.251787770098437, ""Rx"": 5.269203054857266, ""Ry"": 5.663431163839643}","{""Gx"": 6.012953552776633, ""Gy"": 5.999999997329371, ""Rx"": 5.038015888452822, ""Ry"": 5.789847711288883}"
+nonlinear_multifidelity_fake_em,correlated_LF_HF_CPW,41,not_assumed,"Gx,Rx,Gy",,,41.985394751222486,42.209323820493594,0.0,1.2662797146148077,True,Medium,80,0.4047222317229825,"{""Gx"": 6.092368838335393, ""Gy"": 6.251787770098437, ""Rx"": 5.269203054857266, ""Ry"": 5.663431163839643}","{""Gx"": 6.02876878507635, ""Gy"": 6.166602521847278, ""Rx"": 5.256806202071055, ""Ry"": 6.683980990595886}"

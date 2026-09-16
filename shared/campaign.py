@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterable, Mapping
 import pandas as pd
 
 from .config import initialize_workspace, variable_bounds, variable_names
+from .constraints import design_validator
 from .sampling import latin_hypercube_sampling
 
 
@@ -39,6 +40,28 @@ def _campaign_fingerprint(config: Mapping[str, Any]) -> str:
     return _stable_id(payload)
 
 
+def _sample_feasible_designs(count, bounds, seed, validator):
+    if validator is None:
+        return latin_hypercube_sampling(count, bounds, seed)
+    accepted = []
+    attempt = 0
+    while len(accepted) < count and attempt < 50:
+        remaining = count - len(accepted)
+        batch = latin_hypercube_sampling(max(16, 2 * remaining), bounds, seed + 7919 * attempt)
+        for record in batch.to_dict("records"):
+            design = {name: float(record[name]) for name in bounds}
+            if validator(design):
+                accepted.append(design)
+                if len(accepted) == count:
+                    break
+        attempt += 1
+    if len(accepted) < count:
+        raise ValueError("几何约束下无法生成足够的正式仿真样本，请调整参数范围")
+    frame = pd.DataFrame(accepted)
+    frame.insert(0, "design_id", range(count))
+    return frame
+
+
 def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.DataFrame:
     """Create deterministic LF/HF/test design tasks and save the manifest."""
     layout = initialize_workspace(config)
@@ -58,6 +81,7 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
     names = list(bounds)
     seed = int(config["project"]["seed"])
     counts = config["sampling"]
+    validator = design_validator(config)
     rows = []
     offset = 0
     for index, (split, fidelity, count) in enumerate(
@@ -67,7 +91,7 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
             ("test", "hf", int(counts["test_designs"])),
         )
     ):
-        frame = latin_hypercube_sampling(count, bounds, seed + index * 997)
+        frame = _sample_feasible_designs(count, bounds, seed + index * 997, validator)
         for item in frame.to_dict("records"):
             design_id = f"{split}_{fidelity}_{offset + int(item['design_id']):05d}"
             design = {name: float(item[name]) for name in names}

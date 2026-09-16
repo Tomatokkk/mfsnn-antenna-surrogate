@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import ast
 import hashlib
 import json
 import threading
@@ -22,6 +21,7 @@ from shared.config import (
     initialize_workspace,
     parameter_catalog,
 )
+from shared.constraints import evaluate_constraint
 from windows_cst_runner.controller import CampaignController
 
 from .morris import (
@@ -41,51 +41,7 @@ PAPER_ANTENNA1_SCREENING_CONSTRAINTS = (
 )
 
 
-_ARITHMETIC = {
-    ast.Add: lambda a, b: a + b,
-    ast.Sub: lambda a, b: a - b,
-    ast.Mult: lambda a, b: a * b,
-    ast.Div: lambda a, b: a / b,
-}
-_COMPARISONS = {
-    ast.Lt: lambda a, b: a < b,
-    ast.LtE: lambda a, b: a <= b,
-    ast.Gt: lambda a, b: a > b,
-    ast.GtE: lambda a, b: a >= b,
-    ast.Eq: lambda a, b: a == b,
-}
-
-
-def _evaluate_constraint(expression: str, values: Mapping[str, float]) -> bool:
-    """Evaluate a deliberately small arithmetic/comparison expression."""
-
-    tree = ast.parse(str(expression), mode="eval")
-
-    def evaluate(node):
-        if isinstance(node, ast.Expression):
-            return evaluate(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return float(node.value)
-        if isinstance(node, ast.Name) and node.id in values:
-            return float(values[node.id])
-        if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC:
-            return _ARITHMETIC[type(node.op)](evaluate(node.left), evaluate(node.right))
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-            return -evaluate(node.operand)
-        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
-            return all(bool(evaluate(value)) for value in node.values)
-        if isinstance(node, ast.Compare):
-            left = evaluate(node.left)
-            for operator, comparator in zip(node.ops, node.comparators):
-                right = evaluate(comparator)
-                function = _COMPARISONS.get(type(operator))
-                if function is None or not function(left, right):
-                    return False
-                left = right
-            return True
-        raise ValueError(f"Unsupported screening constraint: {expression!r}")
-
-    return bool(evaluate(tree))
+_evaluate_constraint = evaluate_constraint
 
 
 def build_screening_config(

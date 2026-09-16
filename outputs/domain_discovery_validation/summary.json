@@ -1,0 +1,10 @@
+{
+  "runs": 18,
+  "analytical_runs": 15,
+  "fake_multifidelity_runs": 3,
+  "sensitive_recall_mean": 1.0,
+  "known_optimum_coverage_rate": 1.0,
+  "performance_equivalent_rate": 1.0,
+  "all_passed": true,
+  "scope": "Analytical ground truth and deterministic nonlinear LF/HF fake-EM evidence. Real CST evidence must be produced by the GUI workflow for each antenna recipe."
+}

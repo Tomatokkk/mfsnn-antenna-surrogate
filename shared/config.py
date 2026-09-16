@@ -68,6 +68,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "connection_overlap": 0.15,
             "port_air_margin_factor": 4.0,
         },
+        "screening": {
+            "constraints": [
+                "w0/2 + g + Gx <= board_width/2",
+                "Gy + H1 + g + 2*Ry <= board_length",
+                "w1 <= Gx",
+            ]
+        },
         "geometry": {
             "schema_version": 2,
             "description": "Paper Fig. 2 CPW-fed elliptical wideband monopole",

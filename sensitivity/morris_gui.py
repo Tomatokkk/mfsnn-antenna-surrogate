@@ -19,6 +19,8 @@ from .analyzer import (
     WORST_S11_DB,
 )
 from .cst_screening import CSTMorrisController
+from .domain_controller import CSTDomainDiscoveryController
+from .domain_discovery import DomainDiscoverySettings
 from .morris import RESONANCE_FREQUENCY_ERROR, MorrisSettings
 
 
@@ -48,6 +50,7 @@ class MorrisScreeningTab:
         self.app = app
         self.controller = None
         self.result = None
+        self.domain_result = None
         self.parameter_rows = {}
         frequency = app.config_data.get("frequency", {})
         self.variables = {
@@ -62,6 +65,13 @@ class MorrisScreeningTab:
             "levels": tk.StringVar(value="6"),
             "candidate_trajectories": tk.StringVar(value="80"),
             "random_seed": tk.StringVar(value="42"),
+            "domain_initial_samples": tk.StringVar(value="64"),
+            "domain_rounds": tk.StringVar(value="2"),
+            "domain_infill": tk.StringVar(value="8"),
+            "domain_hf_samples": tk.StringVar(value="8"),
+            "domain_candidate_pool": tk.StringVar(value="12000"),
+            "domain_ensemble": tk.StringVar(value="24"),
+            "domain_kappa": tk.StringVar(value="2.0"),
         }
         self._build()
 
@@ -126,6 +136,30 @@ class MorrisScreeningTab:
             widget.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=2)
         settings.columnconfigure(1, weight=1)
 
+        domain_settings = ttk.LabelFrame(
+            setup, text="设计域发现（敏感参数范围 + 区域外反证 + HF 校准）", padding=7
+        )
+        domain_settings.pack(fill="x", pady=(0, 6))
+        domain_fields = (
+            ("初始 LF", "domain_initial_samples"),
+            ("自适应轮数", "domain_rounds"),
+            ("每轮反证点", "domain_infill"),
+            ("HF 校准点", "domain_hf_samples"),
+            ("候选池", "domain_candidate_pool"),
+            ("不确定度模型数", "domain_ensemble"),
+            ("保守系数 κ", "domain_kappa"),
+        )
+        for index, (label, key) in enumerate(domain_fields):
+            row, group = divmod(index, 2)
+            ttk.Label(domain_settings, text=label).grid(
+                row=row, column=group * 2, sticky="w", padx=(0 if group == 0 else 12, 4), pady=2
+            )
+            ttk.Entry(domain_settings, textvariable=self.variables[key], width=9).grid(
+                row=row, column=group * 2 + 1, sticky="ew", pady=2
+            )
+        domain_settings.columnconfigure(1, weight=1)
+        domain_settings.columnconfigure(3, weight=1)
+
         actions = ttk.Frame(setup)
         actions.pack(fill="x")
         for label, command in (
@@ -138,6 +172,16 @@ class MorrisScreeningTab:
             ttk.Button(actions, text=label, command=command).pack(side="left", padx=(0, 4))
         self.stop_button = ttk.Button(actions, text="停止", command=self.stop, state="disabled")
         self.stop_button.pack(side="left")
+        domain_actions = ttk.Frame(setup)
+        domain_actions.pack(fill="x", pady=(4, 0))
+        for label, operation in (
+            ("5. 生成设计域任务", "domain_prepare"),
+            ("6. 运行自适应发现 + HF", "domain_run"),
+            ("分析已有设计域结果", "domain_analyze"),
+        ):
+            ttk.Button(domain_actions, text=label, command=lambda op=operation: self._start(op)).pack(
+                side="left", padx=(0, 4)
+            )
         self.status = ttk.Label(setup, text="先选择候选参数和范围", foreground="#1261a0")
         self.status.pack(fill="x", pady=(6, 2))
         self.progress = ttk.Progressbar(setup, mode="determinate")
@@ -151,7 +195,7 @@ class MorrisScreeningTab:
         ttk.Button(toolbar, text="打开结果目录", command=self.open_results).pack(
             side="left", padx=6
         )
-        columns = ("rank", "parameter", "importance", "mu_star", "sigma", "recommendation")
+        columns = ("rank", "parameter", "importance", "mu_star", "sigma", "range", "recommendation")
         self.tree = ttk.Treeview(results, columns=columns, show="headings", height=12)
         headings = {
             "rank": "排名",
@@ -159,11 +203,13 @@ class MorrisScreeningTab:
             "importance": "重要度",
             "mu_star": "μ*",
             "sigma": "σ",
+            "range": "建议范围",
             "recommendation": "建议",
         }
         for name in columns:
             self.tree.heading(name, text=headings[name])
-            self.tree.column(name, width=72 if name != "recommendation" else 100, anchor="center")
+            width = 128 if name == "range" else 100 if name == "recommendation" else 68
+            self.tree.column(name, width=width, anchor="center")
         self.tree.pack(fill="x")
         ttk.Label(
             results,
@@ -242,6 +288,18 @@ class MorrisScreeningTab:
         settings.validate(bounds)
         return bounds, baseline, settings
 
+    def _domain_settings(self):
+        return DomainDiscoverySettings(
+            initial_samples=int(self.variables["domain_initial_samples"].get()),
+            adaptive_rounds=int(self.variables["domain_rounds"].get()),
+            challenges_per_round=int(self.variables["domain_infill"].get()),
+            hf_validation_samples=int(self.variables["domain_hf_samples"].get()),
+            candidate_pool_size=int(self.variables["domain_candidate_pool"].get()),
+            ensemble_size=int(self.variables["domain_ensemble"].get()),
+            confidence_kappa=float(self.variables["domain_kappa"].get()),
+            random_seed=int(self.variables["random_seed"].get()),
+        )
+
     def _start(self, operation):
         if self.app.worker_thread and self.app.worker_thread.is_alive():
             messagebox.showinfo("任务运行中", "请等待当前任务结束。")
@@ -250,15 +308,30 @@ class MorrisScreeningTab:
             return
         try:
             bounds, baseline, settings = self._arguments()
-            self.controller = CSTMorrisController(
-                self.app.config_data,
-                bounds,
-                baseline,
-                settings,
-                event_callback=lambda event, payload: self.app.events.put(
-                    ("morris", event, payload)
-                ),
-            )
+            if operation.startswith("domain_"):
+                discovery = self._domain_settings()
+                discovery.validate(bounds)
+                self.controller = CSTDomainDiscoveryController(
+                    self.app.config_data,
+                    bounds,
+                    baseline,
+                    settings,
+                    discovery,
+                    morris_result=self.result,
+                    event_callback=lambda event, payload: self.app.events.put(
+                        ("morris", event, payload)
+                    ),
+                )
+            else:
+                self.controller = CSTMorrisController(
+                    self.app.config_data,
+                    bounds,
+                    baseline,
+                    settings,
+                    event_callback=lambda event, payload: self.app.events.put(
+                        ("morris", event, payload)
+                    ),
+                )
         except Exception as error:
             messagebox.showerror("参数筛选配置错误", str(error))
             return
@@ -281,6 +354,12 @@ class MorrisScreeningTab:
                 self.controller.run(resume=True)
             elif operation == "analyze":
                 self.controller.analyze()
+            elif operation == "domain_prepare":
+                self.controller.prepare(overwrite=True)
+            elif operation == "domain_run":
+                self.controller.run(resume=True)
+            elif operation == "domain_analyze":
+                self.controller.analyze()
             self.app.events.put(("morris", "operation_done", operation))
         except InterruptedError as error:
             self.app.events.put(("morris", "stopped", str(error)))
@@ -301,6 +380,14 @@ class MorrisScreeningTab:
         elif event == "prepared":
             count = len(payload["manifest"])
             self.status.configure(text=f"已生成 {count} 个 LF 筛选任务；下一步构建预览模型")
+        elif event == "domain_prepared":
+            count = len(payload["manifest"])
+            self.status.configure(text=f"已生成 {count} 个设计域 LF 探索任务；确认模型后可运行")
+        elif event == "domain_progress":
+            self.progress.configure(maximum=max(int(payload["total"]), 1), value=payload["current"])
+            self.status.configure(text=f"{payload['message']} · {payload['current']}/{payload['total']}")
+        elif event == "domain_log":
+            self.append_log_batch([payload])
         elif event == "preview_built":
             model_path = payload.get("project_path")
             self.status.configure(text="预览模型已构建，请在 CST 中检查后点击确认")
@@ -318,6 +405,9 @@ class MorrisScreeningTab:
         elif event == "completed":
             self.result = payload
             self._show_result(payload)
+        elif event == "domain_completed":
+            self.domain_result = payload
+            self._show_domain_result(payload)
         elif event == "operation_done":
             self.stop_button.configure(state="disabled")
         elif event == "stopped":
@@ -342,6 +432,7 @@ class MorrisScreeningTab:
                     f"{row['importance_percent']:.2f}%",
                     f"{row['mu_star']:.5g}",
                     f"{row['sigma']:.5g}",
+                    "—",
                     row["recommendation"],
                 ),
             )
@@ -352,25 +443,69 @@ class MorrisScreeningTab:
             )
         )
 
+    def _show_domain_result(self, result):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        for _, row in result.parameter_assessment.iterrows():
+            if bool(row["selected"]):
+                range_text = f"{row['recommended_lower']:.4g}～{row['recommended_upper']:.4g}"
+            else:
+                range_text = f"固定 {row['best_observed_value']:.4g}"
+            self.tree.insert(
+                "",
+                "end",
+                values=(
+                    int(row["rank"]),
+                    row["parameter"],
+                    f"{100.0 * row['combined_importance']:.2f}%",
+                    f"DGSM {row['dgsm']:.4g}",
+                    f"交互 {row['interaction_ratio']:.3g}",
+                    range_text,
+                    row["classification"],
+                ),
+            )
+        sensitive = ", ".join(
+            result.parameter_assessment.loc[result.parameter_assessment["selected"], "parameter"]
+        )
+        certificate = result.certificate
+        self.status.configure(
+            text=(
+                f"设计域发现完成 · 可信度 {certificate['level']} ({certificate['score']}/100) · "
+                f"敏感参数：{sensitive}"
+            )
+        )
+
     def apply_recommendation(self):
-        if self.result is None:
+        if self.domain_result is not None:
+            recommended = set(
+                self.domain_result.parameter_assessment.loc[
+                    self.domain_result.parameter_assessment["selected"], "parameter"
+                ]
+            )
+            ranges = self.domain_result.recommended_ranges.set_index("parameter")
+        elif self.result is not None:
+            recommended = set(
+                self.result.parameter_sensitivity.loc[
+                    self.result.parameter_sensitivity["recommendation"] != "低/可固定",
+                    "parameter",
+                ]
+            )
+            ranges = None
+        else:
             messagebox.showinfo("尚无结果", "请先完成 Morris 分析。")
             return
-        recommended = set(
-            self.result.parameter_sensitivity.loc[
-                self.result.parameter_sensitivity["recommendation"] != "低/可固定",
-                "parameter",
-            ]
-        )
         for name, page_row in self.app.parameter_rows.items():
             selected = name in recommended
             page_row["selected"].set(selected)
-            if selected and name in self.parameter_rows:
+            if selected and ranges is not None and name in ranges.index:
+                page_row["lower"].set(f"{float(ranges.loc[name, 'recommended_lower']):.8g}")
+                page_row["upper"].set(f"{float(ranges.loc[name, 'recommended_upper']):.8g}")
+            elif selected and name in self.parameter_rows:
                 page_row["lower"].set(self.parameter_rows[name]["lower"].get())
                 page_row["upper"].set(self.parameter_rows[name]["upper"].get())
         messagebox.showinfo(
             "已应用参数建议",
-            "已更新第 1 页的设计变量勾选和范围。请回到第 1 页检查，再保存配置并进入正式仿真。",
+            "已更新第 1 页的设计变量勾选和推荐范围。请回到第 1 页检查，再保存配置并进入正式仿真。",
         )
 
     def append_log_batch(self, messages):

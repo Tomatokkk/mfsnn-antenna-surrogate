@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from optimization.candidate import build_s11_response
 from optimization.surrogate import SurrogateInterface
@@ -19,8 +20,14 @@ from sensitivity.cst_screening import (
     _evaluate_constraint,
     build_screening_config,
 )
+from sensitivity.domain_controller import CSTDomainDiscoveryController
+from sensitivity.domain_discovery import (
+    DomainDiscoverySettings,
+    run_adaptive_discovery,
+)
 from sensitivity.morris import MorrisSettings, generate_morris_design
 from shared.config import DEFAULT_CONFIG
+from shared.campaign import build_campaign
 
 
 class AnalyticSurrogate(SurrogateInterface):
@@ -173,6 +180,154 @@ class TestPreModelMorrisScreening(unittest.TestCase):
     def test_typical_antenna_benchmarks_recover_expected_parameters(self):
         report = validate_benchmarks()
         self.assertTrue(report["passed"].all(), report.to_string(index=False))
+
+    def test_functional_morris_reports_uncertainty_and_curve_importance(self):
+        from sensitivity.benchmarks import antenna_benchmarks, run_benchmark
+
+        result = run_benchmark(antenna_benchmarks()[0])
+        columns = result.parameter_sensitivity.columns
+        self.assertIn("functional_mu_star", columns)
+        self.assertIn("selection_probability", columns)
+        self.assertIn("mu_star_ci_low", columns)
+        self.assertTrue(
+            np.all(result.parameter_sensitivity["mu_star_ci_high"] >= result.parameter_sensitivity["mu_star_ci_low"])
+        )
+
+
+class TestAdaptiveDomainDiscovery(unittest.TestCase):
+    @staticmethod
+    def _objective(parameters):
+        return (
+            (float(parameters["x"]) - 0.22) ** 2
+            + 0.8 * (float(parameters["y"]) - 0.72) ** 2
+            + 0.002 * (float(parameters["z"]) - 0.50) ** 2
+            + 0.001 * (float(parameters["q"]) - 0.50) ** 2
+        )
+
+    def _settings(self):
+        return DomainDiscoverySettings(
+            initial_samples=36,
+            adaptive_rounds=2,
+            challenges_per_round=6,
+            candidate_pool_size=2500,
+            ensemble_size=10,
+            random_seed=4,
+        )
+
+    def test_adaptive_discovery_recovers_sensitive_parameters_and_optimum_ranges(self):
+        bounds = {name: (0.0, 1.0) for name in ("x", "y", "z", "q")}
+        result, evaluations, history = run_adaptive_discovery(
+            self._objective, bounds, self._settings()
+        )
+        selected = set(
+            result.parameter_assessment.loc[result.parameter_assessment["selected"], "parameter"]
+        )
+        self.assertTrue({"x", "y"}.issubset(selected))
+        ranges = result.recommended_ranges.set_index("parameter")
+        self.assertLessEqual(float(ranges.loc["x", "recommended_lower"]), 0.22)
+        self.assertGreaterEqual(float(ranges.loc["x", "recommended_upper"]), 0.22)
+        self.assertLessEqual(float(ranges.loc["y", "recommended_lower"]), 0.72)
+        self.assertGreaterEqual(float(ranges.loc["y", "recommended_upper"]), 0.72)
+        self.assertLess(float(evaluations["objective"].min()), 0.01)
+        self.assertEqual(len(history), 3)
+        self.assertFalse(result.challenge_points.empty)
+
+    def test_controller_prepares_separate_lf_exploration_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            baseline = {
+                name: float(spec.get("value", config["antenna"].get("fixed", {}).get(name, 1.0)))
+                for name, spec in config["antenna"].get("parameters", {}).items()
+            }
+            baseline.update(config["antenna"].get("fixed", {}))
+            controller = CSTDomainDiscoveryController(
+                config,
+                {"Rx": (5.0, 15.5), "Ry": (5.0, 15.5)},
+                baseline,
+                MorrisSettings(trajectories=4, levels=6, candidate_trajectories=20),
+                DomainDiscoverySettings(
+                    initial_samples=12,
+                    adaptive_rounds=1,
+                    challenges_per_round=4,
+                    candidate_pool_size=1000,
+                    ensemble_size=8,
+                ),
+            )
+            manifest = controller.prepare()
+            self.assertEqual(len(manifest), 12)
+            self.assertTrue((manifest["fidelity"] == "lf").all())
+            self.assertTrue(controller.manifest_path.exists())
+            self.assertFalse((Path(directory) / "data" / "campaign" / "manifest.csv").exists())
+
+    def test_controller_analyzes_paired_lf_hf_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            baseline = {**config["antenna"].get("fixed", {})}
+            controller = CSTDomainDiscoveryController(
+                config,
+                {"Rx": (5.0, 15.5), "Ry": (5.0, 15.5)},
+                baseline,
+                MorrisSettings(trajectories=4, levels=6, candidate_trajectories=20),
+                DomainDiscoverySettings(
+                    initial_samples=12,
+                    adaptive_rounds=0,
+                    challenges_per_round=4,
+                    hf_validation_samples=4,
+                    candidate_pool_size=1000,
+                    ensemble_size=8,
+                ),
+            )
+            lf_manifest = controller.prepare()
+            hf_design = lf_manifest.head(4).copy()
+            hf_design["design_id"] = [f"hf_{value}" for value in hf_design["design_id"]]
+            hf_rows = controller._task_rows(hf_design, "hf", "hf_validation", 0)
+            for row, (_, source) in zip(hf_rows, hf_design.iterrows()):
+                row["paired_lf_task_id"] = str(source["task_id"])
+            manifest = pd.concat([lf_manifest, pd.DataFrame(hf_rows)], ignore_index=True)
+            frequency = np.linspace(3.1, 10.0, 21)
+            for task in manifest.to_dict("records"):
+                db = -5.0 - 0.08 * (float(task["Rx"]) - 9.5) ** 2 - 0.04 * (
+                    float(task["Ry"]) - 11.0
+                ) ** 2
+                if task["fidelity"] == "hf":
+                    db += 0.05
+                linear = np.full_like(frequency, 10.0 ** (db / 20.0))
+                job = Path(directory) / "cst" / "jobs" / str(task["task_id"])
+                job.mkdir(parents=True, exist_ok=True)
+                pd.DataFrame(
+                    {
+                        "frequency": frequency,
+                        "ReS11": linear,
+                        "ImS11": np.zeros_like(linear),
+                    }
+                ).to_csv(job / "s11.csv", index=False)
+            manifest.to_csv(controller.manifest_path, index=False)
+            result = controller.analyze(manifest)
+            self.assertTrue(result.certificate["hf_validated"])
+            self.assertEqual(result.certificate["level"], "High")
+            self.assertTrue((controller.output_dir / "lf_hf_verification.csv").exists())
+
+    def test_formal_campaign_respects_geometry_constraints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            config["sampling"].update({"lf_designs": 40, "hf_designs": 12, "test_designs": 8})
+            manifest = build_campaign(config, overwrite=True)
+            fixed = config["antenna"]["fixed"]
+            for task in manifest.to_dict("records"):
+                values = {**fixed, **task}
+                self.assertTrue(
+                    _evaluate_constraint(
+                        "w0/2 + g + Gx <= board_width/2", values
+                    )
+                )
+                self.assertTrue(
+                    _evaluate_constraint(
+                        "Gy + H1 + g + 2*Ry <= board_length", values
+                    )
+                )
 
 
 if __name__ == "__main__":
