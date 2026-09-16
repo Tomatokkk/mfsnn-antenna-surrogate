@@ -21,6 +21,7 @@
       "unit": "mm",
       "description": "horizontal semi-axis of the elliptical radiator",
       "source": "paper",
+      "screening_default": true,
       "selected": true
     },
     "Ry": {
@@ -29,6 +30,7 @@
       "unit": "mm",
       "description": "vertical semi-axis of the elliptical radiator",
       "source": "paper",
+      "screening_default": true,
       "selected": true
     },
     "Gx": {
@@ -37,6 +39,7 @@
       "unit": "mm",
       "description": "width of each CPW ground section",
       "source": "paper",
+      "screening_default": true,
       "selected": true
     },
     "Gy": {
@@ -45,16 +48,17 @@
       "unit": "mm",
       "description": "height of the straight CPW ground section",
       "source": "paper",
+      "screening_default": true,
       "selected": true
     },
     "epsilon_r": {"value": 4.2, "unit": "", "description": "substrate relative permittivity", "source": "paper", "selected": false},
     "substrate_thickness": {"value": 1.6, "unit": "mm", "description": "substrate thickness h", "source": "paper", "selected": false},
-    "H1": {"value": 7.0, "unit": "mm", "description": "ground chamfer height", "source": "paper", "selected": false},
-    "w1": {"value": 3.0, "unit": "mm", "description": "ground chamfer horizontal projection", "source": "paper", "selected": false},
-    "w0": {"value": 1.6, "unit": "mm", "description": "50-ohm CPW center-strip width", "source": "paper", "selected": false},
+    "H1": {"value": 7.0, "screening_bounds": [5.5, 8.5], "screening_default": true, "unit": "mm", "description": "ground chamfer height", "source": "paper", "selected": false},
+    "w1": {"value": 3.0, "screening_bounds": [2.0, 4.0], "screening_default": true, "unit": "mm", "description": "ground chamfer horizontal projection", "source": "paper", "selected": false},
+    "w0": {"value": 1.6, "screening_bounds": [1.2, 2.0], "screening_default": true, "unit": "mm", "description": "50-ohm CPW center-strip width", "source": "paper", "selected": false},
     "board_width": {"value": 31.0, "unit": "mm", "description": "substrate width W", "source": "paper", "selected": false},
     "board_length": {"value": 44.3, "unit": "mm", "description": "substrate length L", "source": "paper", "selected": false},
-    "g": {"value": 0.3, "unit": "mm", "description": "CPW and radiator-to-ground clearance", "source": "engineering_assumption", "selected": false},
+    "g": {"value": 0.3, "screening_bounds": [0.15, 0.55], "screening_default": true, "unit": "mm", "description": "CPW and radiator-to-ground clearance", "source": "engineering_assumption", "selected": false},
     "loss_tangent": {"value": 0.02, "unit": "", "description": "substrate dielectric loss tangent", "source": "engineering_assumption", "selected": false},
     "metal_thickness": {"value": 0.035, "unit": "mm", "description": "top-metal thickness", "source": "engineering_assumption", "selected": false},
     "connection_overlap": {"value": 0.15, "unit": "mm", "description": "feed-to-ellipse overlap used to guarantee a single conductor", "source": "implementation_assumption", "selected": false},
@@ -65,6 +69,13 @@
     "Ry": {"bounds": [5.0, 15.5], "unit": "mm", "description": "vertical semi-axis of the elliptical radiator"},
     "Gx": {"bounds": [6.0, 11.0], "unit": "mm", "description": "width of each CPW ground section"},
     "Gy": {"bounds": [6.0, 11.0], "unit": "mm", "description": "height of the straight CPW ground section"}
+  },
+  "screening": {
+    "constraints": [
+      "w0/2 + g + Gx <= board_width/2",
+      "Gy + H1 + g + 2*Ry <= board_length",
+      "w1 <= Gx"
+    ]
   },
   "fixed": {
     "epsilon_r": 4.2,

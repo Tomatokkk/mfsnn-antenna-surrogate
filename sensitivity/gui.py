@@ -66,11 +66,11 @@ class SensitivityTab:
         model.pack(fill="x", pady=(0, 6))
         self.model_status = ttk.Label(
             model,
-            text="MFSNN: Not Loaded · 请先在第 5 页连接模型",
+            text="MFSNN: Not Loaded · 请先在第 6 页连接模型",
             foreground="#a33a2b",
         )
         self.model_status.pack(side="left", fill="x", expand=True)
-        ttk.Button(model, text="连接第 5 页模型", command=self.app._load_wsl_model).pack(
+        ttk.Button(model, text="连接第 6 页模型", command=self.app._load_wsl_model).pack(
             side="right"
         )
 

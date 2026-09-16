@@ -1,0 +1,66 @@
+[
+  {
+    "benchmark": "half_wave_dipole",
+    "description": "Half-wave dipole: total electrical length controls resonance.",
+    "expected_dominant": [
+      "total_length_m"
+    ],
+    "found_ranking": [
+      "total_length_m",
+      "wire_radius_mm",
+      "feed_gap_mm"
+    ],
+    "passed": true
+  },
+  {
+    "benchmark": "quarter_wave_monopole",
+    "description": "Quarter-wave monopole: radiator length dominates resonance; finite ground is secondary.",
+    "expected_dominant": [
+      "radiator_length_m",
+      "ground_radius_m"
+    ],
+    "found_ranking": [
+      "radiator_length_m",
+      "ground_radius_m",
+      "wire_radius_mm"
+    ],
+    "passed": true
+  },
+  {
+    "benchmark": "rectangular_microstrip_patch",
+    "description": "TM10 rectangular patch: patch length and effective permittivity control resonance.",
+    "expected_dominant": [
+      "patch_length_mm",
+      "epsilon_r"
+    ],
+    "found_ranking": [
+      "patch_length_mm",
+      "epsilon_r",
+      "substrate_height_mm",
+      "patch_width_mm",
+      "feed_offset_mm"
+    ],
+    "passed": true
+  },
+  {
+    "benchmark": "wideband_cpw_monopole",
+    "description": "Physics-informed CPW reference with radiator and ground modes plus feed perturbations.",
+    "expected_dominant": [
+      "Rx",
+      "Ry",
+      "Gx",
+      "Gy"
+    ],
+    "found_ranking": [
+      "Gx",
+      "Ry",
+      "Gy",
+      "Rx",
+      "g",
+      "w0",
+      "H1",
+      "w1"
+    ],
+    "passed": true
+  }
+]

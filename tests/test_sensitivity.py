@@ -1,6 +1,7 @@
 import copy
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -12,6 +13,13 @@ from sensitivity.analyzer import (
     SensitivitySettings,
 )
 from sensitivity.controller import SensitivityController
+from sensitivity.benchmarks import validate_benchmarks
+from sensitivity.cst_screening import (
+    CSTMorrisController,
+    _evaluate_constraint,
+    build_screening_config,
+)
+from sensitivity.morris import MorrisSettings, generate_morris_design
 from shared.config import DEFAULT_CONFIG
 
 
@@ -112,6 +120,59 @@ class TestSensitivityAnalyzer(unittest.TestCase):
                 "frequency_sensitivity.png",
             ):
                 self.assertTrue((controller.output_dir / name).exists(), name)
+
+
+class TestPreModelMorrisScreening(unittest.TestCase):
+    def test_geometry_constraint_language_rejects_code_execution(self):
+        self.assertTrue(_evaluate_constraint("w0/2 + g < board_width/2", {"w0": 1.6, "g": 0.3, "board_width": 31.0}))
+        with self.assertRaises(ValueError):
+            _evaluate_constraint("__import__('os').system('whoami')", {})
+
+    def test_design_has_r_k_plus_one_runs_and_one_change_per_step(self):
+        bounds = {"a": (0.0, 1.0), "b": (2.0, 4.0), "c": (10.0, 20.0)}
+        settings = MorrisSettings(trajectories=6, levels=6, candidate_trajectories=40)
+        frame = generate_morris_design(bounds, settings)
+        self.assertEqual(len(frame), 6 * (3 + 1))
+        for _, trajectory in frame.groupby("trajectory_id"):
+            trajectory = trajectory.sort_values("point_index")
+            self.assertEqual(trajectory.iloc[0]["changed_parameter"], "")
+            values = trajectory[list(bounds)].to_numpy(dtype=float)
+            self.assertTrue(np.all(np.count_nonzero(np.diff(values, axis=0), axis=1) == 1))
+
+    def test_screening_config_promotes_candidates_without_changing_geometry(self):
+        config = copy.deepcopy(DEFAULT_CONFIG)
+        geometry = copy.deepcopy(config["antenna"]["geometry"])
+        prepared = build_screening_config(
+            config,
+            {"Rx": (5.0, 15.5), "g": (0.15, 0.55)},
+            {name: float(spec.get("value", 1.0)) for name, spec in config["antenna"].get("parameters", {}).items()},
+        )
+        self.assertEqual(list(prepared["antenna"]["variables"]), ["Rx", "g"])
+        self.assertEqual(prepared["antenna"]["geometry"], geometry)
+
+    def test_controller_prepare_is_separate_from_formal_campaign(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            baseline = {
+                name: float(spec.get("value", config["antenna"].get("fixed", {}).get(name, 1.0)))
+                for name, spec in config["antenna"].get("parameters", {}).items()
+            }
+            baseline.update({"Rx": 10.25, "Ry": 10.25})
+            controller = CSTMorrisController(
+                config,
+                {"Rx": (5.0, 15.5), "Ry": (5.0, 15.5)},
+                baseline,
+                MorrisSettings(trajectories=4, levels=6, candidate_trajectories=20),
+            )
+            manifest = controller.prepare()
+            self.assertEqual(len(manifest), 12)
+            self.assertTrue(controller.manifest_path.exists())
+            self.assertFalse((Path(directory) / "data" / "campaign" / "manifest.csv").exists())
+
+    def test_typical_antenna_benchmarks_recover_expected_parameters(self):
+        report = validate_benchmarks()
+        self.assertTrue(report["passed"].all(), report.to_string(index=False))
 
 
 if __name__ == "__main__":

@@ -512,6 +512,50 @@ class CampaignController:
                 return json.load(handle)
         return {"status": "failed", "error": f"CST worker exited with code {process.returncode}"}
 
+    def run_task_manifest(
+        self,
+        manifest: pd.DataFrame,
+        manifest_path: Path,
+        resume: bool = True,
+        require_calibration: bool = False,
+    ) -> pd.DataFrame:
+        """Run a caller-owned CST manifest without polluting training datasets.
+
+        This is used by pre-model sensitivity screening.  The same model
+        approval, CST worker, job schema, resume logic and LF/HF settings are
+        reused, while the formal LHS campaign remains untouched.
+        """
+
+        self.doctor()
+        self.require_model_approval()
+        if require_calibration:
+            self.require_fidelity_calibration()
+        manifest = manifest.copy()
+        for column in ("status", "error", "elapsed_seconds"):
+            if column not in manifest:
+                manifest[column] = ""
+            manifest[column] = manifest[column].astype("object")
+        manifest_path = Path(manifest_path)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        total = len(manifest)
+        for attempted, (index, task) in enumerate(manifest.iterrows(), start=1):
+            if self.stop_requested:
+                break
+            result_file = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
+            if resume and result_file.exists():
+                manifest.at[index, "status"] = "completed"
+                self.log_callback(f"跳过已完成筛选任务：{task['design_id']}")
+            else:
+                status = self._run_one(task)
+                manifest.at[index, "status"] = status.get("status", "failed")
+                manifest.at[index, "error"] = status.get("error", "")
+                manifest.at[index, "elapsed_seconds"] = status.get("elapsed_seconds", "")
+            manifest.to_csv(manifest_path, index=False)
+            self.progress_callback(str(task["design_id"]), attempted, total)
+            if manifest.at[index, "status"] == "failed":
+                self.log_callback(f"筛选任务失败：{manifest.at[index, 'error']}")
+        return manifest
+
     def run(self, resume: bool = True, limit: Optional[int] = None, build_only: bool = False) -> pd.DataFrame:
         self.doctor()
         if not build_only:
