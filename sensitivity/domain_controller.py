@@ -30,6 +30,7 @@ from .domain_discovery import (
     generate_exploration_design,
 )
 from .morris import MorrisResult, MorrisSettings, evaluate_response_metric
+from .range_search import finalize_range_evidence
 
 
 EventCallback = Callable[[str, object], None]
@@ -72,16 +73,22 @@ class CSTDomainDiscoveryController:
         self.morris_result = morris_result
         self.event_callback = event_callback or (lambda _event, _payload: None)
         self.config = build_screening_config(
-            config, self.parameter_bounds, self.baseline_parameters
+            config, self.parameter_bounds, self.baseline_parameters, objective_settings
         )
         self.layout = initialize_workspace(self.config)
         self.identity = _fingerprint(
             {
+                "range_algorithm_version": 2,
                 "antenna": self.config["antenna"],
                 "frequency": self.config["frequency"],
                 "bounds": self.parameter_bounds,
                 "objective": objective_settings.to_dict(),
                 "discovery": discovery_settings.to_dict(),
+                "morris_prior": (
+                    morris_result.parameter_sensitivity.to_dict("records") if morris_result is not None else None
+                ),
+                "lf_mesh": self.config.get("fidelity", {}).get("lf"),
+                "hf_mesh": self.config.get("fidelity", {}).get("hf"),
             }
         )
         self.output_dir = self._resolve_output_dir()
@@ -174,6 +181,7 @@ class CSTDomainDiscoveryController:
                     "split": "domain_discovery",
                     "domain_phase": phase,
                     "domain_round": int(round_index),
+                    "domain_purpose": str(source.get("purpose", phase)),
                     **values,
                     "status": "pending",
                     "error": "",
@@ -184,7 +192,9 @@ class CSTDomainDiscoveryController:
 
     def prepare(self, overwrite: bool = False) -> pd.DataFrame:
         if self.manifest_path.exists() and not overwrite:
-            return pd.read_csv(self.manifest_path)
+            manifest = pd.read_csv(self.manifest_path)
+            self._emit("domain_prepared", {"manifest": manifest, "output_dir": self.output_dir})
+            return manifest
         design = generate_exploration_design(
             self.parameter_bounds,
             int(self.discovery_settings.initial_samples),
@@ -194,16 +204,23 @@ class CSTDomainDiscoveryController:
         manifest = pd.DataFrame(self._task_rows(design, "lf", "exploration", 0))
         manifest.to_csv(self.manifest_path, index=False)
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "fingerprint": self.identity,
+            "range_algorithm_version": 2,
+            "antenna": self.config["antenna"],
+            "frequency": self.config["frequency"],
+            "fidelity": self.config["fidelity"],
+            "morris_prior": (self.morris_result.parameter_sensitivity.to_dict("records")
+                             if self.morris_result is not None else None),
             "parameter_bounds": self.parameter_bounds,
             "baseline_parameters": self.baseline_parameters,
             "objective": self.objective_settings.to_dict(),
             "domain_discovery": self.discovery_settings.to_dict(),
             "mathematical_scope": (
                 "Bootstrap RBF uncertainty + DGSM + conservative LCB potential set + "
-                "outside-domain falsification; statistical, not an absolute global proof."
+                "outside-domain falsification; empirical evidence, not calibrated coverage. "
+                "Optional HF Lipschitz box bounds are conditional on valid global K and error bound."
             ),
         }
         (self.output_dir / "config.json").write_text(
@@ -259,6 +276,7 @@ class CSTDomainDiscoveryController:
                     "task_id": task_id,
                     "fidelity": str(task["fidelity"]),
                     "domain_phase": str(task.get("domain_phase", "")),
+                    "domain_purpose": str(task.get("domain_purpose", "")),
                     "domain_round": int(task.get("domain_round", 0)),
                     **{name: float(task[name]) for name in names},
                     "objective": evaluate_response_metric(
@@ -272,13 +290,28 @@ class CSTDomainDiscoveryController:
 
     def _append_unique(self, manifest: pd.DataFrame, rows: list[dict]) -> pd.DataFrame:
         existing = set(manifest["task_id"].astype(str))
-        unique = [row for row in rows if str(row["task_id"]) not in existing]
+        unique = []
+        for row in rows:
+            key = str(row["task_id"])
+            if key not in existing:
+                unique.append(row)
+                existing.add(key)
         if not unique:
             return manifest
         return pd.concat([manifest, pd.DataFrame(unique)], ignore_index=True)
 
     def run(self, resume: bool = True) -> DomainDiscoveryResult:
         manifest = self.prepare()
+        state_path = self.output_dir / "run_state.json"
+        if resume and state_path.exists() and (manifest["status"] == "completed").all():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                finished = state.get("fingerprint") == self.identity and state.get("hf_loop_finished", False)
+            except (OSError, ValueError):
+                finished = False
+            if finished and all((self.layout["cst_jobs"] / str(task_id) / "s11.csv").exists() for task_id in manifest["task_id"]):
+                self.log("全部范围搜索任务已完成，恢复已有结果，不新增仿真")
+                return self.analyze(manifest)
         manifest = self.campaign.run_task_manifest(
             manifest, self.manifest_path, resume=resume, require_calibration=False
         )
@@ -313,6 +346,14 @@ class CSTDomainDiscoveryController:
             )
             if round_index >= int(self.discovery_settings.adaptive_rounds):
                 break
+            existing_round = (manifest["domain_phase"] == "adaptive_infill") & (
+                manifest["domain_round"] == round_index + 1
+            )
+            if existing_round.any():
+                # A interrupted round already has its budgeted designs. The
+                # initial resume executed any pending tasks; don't generate a
+                # different set from the newly enlarged dataset.
+                continue
             infill = result.infill_points.copy()
             rows = self._task_rows(infill, "lf", "adaptive_infill", round_index + 1)
             enlarged = self._append_unique(manifest, rows)
@@ -363,6 +404,8 @@ class CSTDomainDiscoveryController:
                 manifest = self.campaign.run_task_manifest(
                     manifest, self.manifest_path, resume=True, require_calibration=False
                 )
+                if self.campaign.stop_requested:
+                    raise InterruptedError("设计域发现已安全停止，可以稍后续跑")
                 evaluations = self._evaluations(manifest)
                 lf = evaluations.loc[evaluations["fidelity"] == "lf"].copy()
                 incumbent = float(
@@ -403,13 +446,19 @@ class CSTDomainDiscoveryController:
             requested = int(self.discovery_settings.hf_validation_samples)
             best_count = max(1, requested // 2)
             selected = [lf.iloc[index] for index in range(min(best_count, len(lf)))]
-            adversarial = lf.loc[lf["domain_phase"] == "adaptive_infill"].sort_values(
-                "objective", ascending=False
-            )
+            # Verify promising outside-range designs, not the worst LF designs.
+            outside = np.zeros(len(lf), dtype=bool)
+            proposed = result.recommended_ranges.set_index("parameter")
+            for name in self.parameter_bounds:
+                outside |= (lf[name].to_numpy() < proposed.loc[name, "recommended_lower"]) | (
+                    lf[name].to_numpy() > proposed.loc[name, "recommended_upper"]
+                )
+            adversarial = lf.loc[outside].sort_values("objective")
             for _, row in adversarial.iterrows():
                 if len(selected) >= requested:
                     break
-                selected.append(row)
+                if str(row["task_id"]) not in {str(value["task_id"]) for value in selected}:
+                    selected.append(row)
             for _, row in lf.iterrows():
                 if len(selected) >= requested:
                     break
@@ -426,9 +475,14 @@ class CSTDomainDiscoveryController:
                 manifest = self.campaign.run_task_manifest(
                     manifest, self.manifest_path, resume=True, require_calibration=False
                 )
+                if self.campaign.stop_requested:
+                    raise InterruptedError("设计域发现已安全停止，可以稍后续跑")
 
+        state_path.write_text(json.dumps({
+            "fingerprint": self.identity, "adaptive_loop_finished": True,
+            "fixed_rechecks_finished": True, "hf_loop_finished": True,
+        }, indent=2), encoding="utf-8")
         self.result = self.analyze(manifest)
-        self._emit("domain_completed", self.result)
         return self.result
 
     def analyze(self, manifest: Optional[pd.DataFrame] = None) -> DomainDiscoveryResult:
@@ -437,6 +491,8 @@ class CSTDomainDiscoveryController:
                 raise FileNotFoundError("尚未生成设计域发现任务")
             manifest = pd.read_csv(self.manifest_path)
         evaluations = self._evaluations(manifest)
+        if evaluations.empty:
+            raise FileNotFoundError("尚未找到设计域发现的 CST 输出")
         lf = evaluations.loc[evaluations["fidelity"] == "lf"].copy()
         if lf.empty:
             raise FileNotFoundError("尚未找到设计域发现的 LF CST 输出")
@@ -489,9 +545,12 @@ class CSTDomainDiscoveryController:
             rmse = float(np.sqrt(np.mean(verification["error"] ** 2)))
             lf_rank = verification["lf_objective"].rank().to_numpy(dtype=float)
             hf_rank = verification["hf_objective"].rank().to_numpy(dtype=float)
-            rank_correlation = float(np.corrcoef(lf_rank, hf_rank)[0, 1])
+            rank_correlation = (
+                float(np.corrcoef(lf_rank, hf_rank)[0, 1])
+                if np.std(lf_rank) > 0 and np.std(hf_rank) > 0 else None
+            )
             passed = bool(
-                np.isfinite(rank_correlation)
+                rank_correlation is not None and np.isfinite(rank_correlation)
                 and rank_correlation >= 0.70
                 and rmse <= max(2.0 * result.objective_tolerance, 1e-9)
             )
@@ -514,11 +573,24 @@ class CSTDomainDiscoveryController:
             result.certificate["level"] = "Medium"
         else:
             result.certificate["level"] = "Low"
+        complete = set(manifest["task_id"].astype(str)).issubset(set(evaluations["task_id"].astype(str)))
+        hf = evaluations.loc[evaluations["fidelity"] == "hf"].copy()
+        complete = complete and len(hf) >= self.discovery_settings.hf_validation_samples
+        if self.discovery_settings.adaptive_rounds > 0:
+            state_path = self.output_dir / "run_state.json"
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                complete = complete and state.get("fingerprint") == self.identity and state.get("adaptive_loop_finished", False)
+            except (OSError, ValueError):
+                complete = False
+        finalize_range_evidence(result, self.parameter_bounds, hf, complete)
         self._save(result, hf_metrics)
         self.log(
-            f"设计域发现完成：可信度 {result.certificate['level']}，"
+            f"设计域发现完成：{result.certificate['range_status']}（证据等级 {result.certificate['level']}，非概率），"
             f"敏感参数 {', '.join(result.parameter_assessment.loc[result.parameter_assessment['selected'], 'parameter'])}"
         )
+        self.result = result
+        self._emit("domain_completed", result)
         return result
 
     def _save(self, result: DomainDiscoveryResult, hf_metrics: Mapping) -> None:
@@ -532,6 +604,8 @@ class CSTDomainDiscoveryController:
             self.output_dir / "candidate_predictions.csv", index=False
         )
         result.challenge_points.to_csv(self.output_dir / "challenge_points.csv", index=False)
+        if not result.partition_cells.empty:
+            result.partition_cells.to_csv(self.output_dir / "partition_bounds.csv", index=False)
         summary = {
             "sensitive_parameters": result.parameter_assessment.loc[
                 result.parameter_assessment["selected"], "parameter"

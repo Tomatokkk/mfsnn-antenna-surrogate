@@ -33,8 +33,6 @@ METRIC_LABELS = {
 
 PERFORMANCE_LABELS = {
     "S11（当前 MFSNN）": "s11",
-    "轴比（需要对应代理模型）": "axial_ratio",
-    "增益（需要对应代理模型）": "gain",
 }
 
 
@@ -66,11 +64,11 @@ class SensitivityTab:
         model.pack(fill="x", pady=(0, 6))
         self.model_status = ttk.Label(
             model,
-            text="MFSNN: Not Loaded · 请先在第 6 页连接模型",
+            text="MFSNN: 未加载 · 此处仅复查已训练模型，前置筛选请用第 1 步",
             foreground="#a33a2b",
         )
         self.model_status.pack(side="left", fill="x", expand=True)
-        ttk.Button(model, text="连接第 6 页模型", command=self.app._load_wsl_model).pack(
+        ttk.Button(model, text="加载 / 检查模型", command=self.app._open_model_page).pack(
             side="right"
         )
 

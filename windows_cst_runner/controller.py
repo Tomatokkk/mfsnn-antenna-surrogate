@@ -25,6 +25,7 @@ from shared.config import (
     workspace_path,
 )
 from .cst_worker import validate_antenna_recipe
+from shared.constraints import design_validator
 
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -414,6 +415,9 @@ class CampaignController:
             if not lower <= value <= upper:
                 raise ValueError(f"{name}={value:g} 超出当前仿真范围 [{lower:g}, {upper:g}]")
             design[name] = value
+        validator = design_validator(self.config)
+        if validator is not None and not validator(design):
+            raise ValueError("CST 验证设计违反几何约束，禁止生成超出基板或非法结构")
         payload = {
             "antenna": self.config["antenna"],
             "frequency": self.config["frequency"],
@@ -455,6 +459,9 @@ class CampaignController:
 
     def _job(self, task: Mapping) -> Dict:
         design = {name: float(task[name]) for name in variable_names(self.config)}
+        validator = design_validator(self.config)
+        if validator is not None and not validator(design):
+            raise ValueError(f"任务 {task.get('design_id')} 违反天线几何约束")
         return {
             "schema_version": 2,
             "task_id": str(task["task_id"]),

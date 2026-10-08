@@ -467,10 +467,12 @@ def _parse_touchstone(source, target, job):
                 for candidate in ("RI", "MA", "DB"):
                     if candidate in parts:
                         data_format = candidate
+                if frequency_unit not in unit_scale or "S" not in parts:
+                    raise ValueError("Unsupported Touchstone frequency unit or network type")
                 continue
             fields = line.replace(",", " ").split()
-            if len(fields) < 3:
-                continue
+            if len(fields) != 3:
+                raise ValueError("Expected one-port Touchstone rows with exactly 3 values")
             frequency = float(fields[0]) * unit_scale.get(frequency_unit, 1.0)
             first, second = float(fields[1]), float(fields[2])
             if data_format == "RI":
@@ -479,6 +481,10 @@ def _parse_touchstone(source, target, job):
                 magnitude = first if data_format == "MA" else 10.0 ** (first / 20.0)
                 angle = math.radians(second)
                 real, imag = magnitude * math.cos(angle), magnitude * math.sin(angle)
+            if not all(math.isfinite(value) for value in (frequency, real, imag)):
+                raise ValueError("Touchstone contains non-finite frequency or S11")
+            if values and frequency <= values[-1][0]:
+                raise ValueError("Touchstone frequency grid must be strictly increasing")
             values.append((frequency, real, imag))
     if not values:
         raise RuntimeError("Touchstone export contains no S11 samples: {}".format(source))

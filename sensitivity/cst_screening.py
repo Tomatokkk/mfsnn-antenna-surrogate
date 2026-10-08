@@ -7,6 +7,7 @@ import hashlib
 import json
 import threading
 import time
+import math
 from pathlib import Path
 from typing import Callable, Dict, Mapping, Optional, Sequence
 
@@ -48,6 +49,7 @@ def build_screening_config(
     config: Mapping,
     parameter_bounds: Mapping[str, Sequence[float]],
     baseline_parameters: Mapping[str, float],
+    objective_settings: Optional[MorrisSettings] = None,
 ) -> Dict:
     prepared = copy.deepcopy(dict(config))
     catalog = parameter_catalog(prepared)
@@ -60,6 +62,18 @@ def build_screening_config(
             "bounds": list(parameter_bounds[name]) if selected else None,
         }
     apply_parameter_selection(prepared, selections)
+    if objective_settings is not None:
+        # The first-page target band can be wider than the formal campaign's
+        # sweep. Extend only this screening sweep, retaining export spacing.
+        frequency = prepared["frequency"]
+        old_start, old_stop = float(frequency["start_ghz"]), float(frequency["stop_ghz"])
+        start = min(old_start, float(objective_settings.start_ghz))
+        stop = max(old_stop, float(objective_settings.stop_ghz))
+        points = int(frequency["export_points"])
+        if start != old_start or stop != old_stop:
+            step = (old_stop - old_start) / max(points - 1, 1)
+            frequency.update(start_ghz=start, stop_ghz=stop,
+                             export_points=max(points, int(math.ceil((stop - start) / step)) + 1))
     return prepared
 
 
@@ -84,7 +98,7 @@ class CSTMorrisController:
         self.settings = settings
         self.event_callback = event_callback or (lambda _event, _payload: None)
         self.config = build_screening_config(
-            config, self.parameter_bounds, self.baseline_parameters
+            config, self.parameter_bounds, self.baseline_parameters, settings
         )
         layout = initialize_workspace(self.config)
         payload = {

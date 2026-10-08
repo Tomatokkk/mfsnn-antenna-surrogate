@@ -29,6 +29,7 @@ from shared.config import (
 )
 from .controller import CampaignController
 from .tk_performance import debounce_matplotlib_resize
+from .workflow import APP_VERSION, WorkflowNavigation
 from .wsl_predictor import (
     WSLModelPredictor,
     compare_prediction_to_cst,
@@ -53,7 +54,7 @@ def _overlay_settings(base, override):
 class CSTCampaignApp(tk.Tk):
     def __init__(self, config_path: Union[str, Path], prompt_on_start: bool = False):
         super().__init__()
-        self.title("MFSNN 天线 · CST 自动仿真控制台 v2.9.0")
+        self.title(f"MFSNN 天线设计工作台 v{APP_VERSION}")
         self.geometry("1280x820")
         self.minsize(1000, 700)
         self.settings_path = Path(
@@ -173,40 +174,61 @@ class CSTCampaignApp(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(18, 14))
         header.pack(fill="x")
-        ttk.Label(header, text="MFSNN 天线自动化工作台 v2.9.0", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text=f"MFSNN 天线设计工作台 v{APP_VERSION}", style="Title.TLabel").pack(side="left")
+        ttk.Button(header, text="设置与检查", command=self._show_tools).pack(side="right", padx=4)
+        ttk.Button(header, text="工作目录…", command=self._choose_workspace).pack(side="right", padx=4)
         ttk.Button(header, text="打开配置", command=self._choose_config).pack(side="right", padx=4)
         ttk.Button(header, text="保存配置", command=self._save_form).pack(side="right", padx=4)
 
-        notebook = ttk.Notebook(self)
-        notebook.pack(fill="both", expand=True, padx=14, pady=(0, 14))
-        parameters = ttk.Frame(notebook, padding=12)
-        simulation = ttk.Frame(notebook, padding=12)
-        fidelity = ttk.Frame(notebook, padding=12)
-        training = ttk.Frame(notebook, padding=12)
-        prediction = ttk.Frame(notebook, padding=12)
-        sensitivity = ttk.Frame(notebook, padding=10)
-        optimization = ttk.Frame(notebook, padding=10)
-        notebook.add(parameters, text="1. 论文参数")
-        notebook.add(sensitivity, text="2. 参数敏感度 / Sensitivity")
-        notebook.add(simulation, text="3. 正式仿真任务")
-        notebook.add(fidelity, text="4. 保真度设置")
-        notebook.add(training, text="5. WSL 一键训练")
-        notebook.add(prediction, text="6. 模型预测与 CST 对比")
-        notebook.add(optimization, text="7. 天线优化 / Antenna Optimization")
+        self.workflow = WorkflowNavigation(self)
+        self.workflow.add_group(
+            "training", "确认筛选后的变量与范围 → LHS 采样并收集 LF/HF/测试数据 → WSL 训练。"
+        )
+        parameters = self.workflow.add_page("training", "parameters", "① 确认训练参数")
+        simulation = self.workflow.add_page("training", "simulation", "② 采样与 CST 数据")
+        training = self.workflow.add_page("training", "training_run", "③ 训练 MFSNN")
+        self.workflow.add_group(
+            "optimization", "加载或使用刚训练好的模型 → PSO 搜索 → CST HF 验证最优候选。"
+        )
+        prediction = self.workflow.add_page("optimization", "model", "模型加载与单点检查")
+        optimization = self.workflow.add_page("optimization", "pso", "PSO 优化与 HF 验证")
+        # Auxiliary tools are not stages of the design workflow. Keep their
+        # controls alive so existing configuration and worker handlers work.
+        self.tools_window = tk.Toplevel(self)
+        self.tools_window.withdraw()
+        self.tools_window.title("设置与检查")
+        self.tools_window.geometry("1050x720")
+        self.tools_window.protocol("WM_DELETE_WINDOW", self.tools_window.withdraw)
+        self.tools_notebook = ttk.Notebook(self.tools_window)
+        self.tools_notebook.pack(fill="both", expand=True, padx=10, pady=10)
+        environment = ttk.Frame(self.tools_notebook, padding=12)
+        fidelity = ttk.Frame(self.tools_notebook, padding=12)
+        sensitivity = ttk.Frame(self.tools_notebook, padding=12)
+        self.tools_notebook.add(environment, text="工作目录与运行环境")
+        self.tools_notebook.add(fidelity, text="LF/HF 网格与校准")
+        self.tools_notebook.add(sensitivity, text="高级：模型后敏感度复查")
+        self._build_environment_tab(environment)
         self._build_parameters_tab(parameters)
-        sensitivity_modes = ttk.Notebook(sensitivity)
-        sensitivity_modes.pack(fill="both", expand=True)
-        premodel = ttk.Frame(sensitivity_modes, padding=6)
-        postmodel = ttk.Frame(sensitivity_modes, padding=6)
-        sensitivity_modes.add(premodel, text="A. CST 建模前筛选（无需模型）")
-        sensitivity_modes.add(postmodel, text="B. MFSNN 模型后精细分析")
-        self.morris_screening_tab = MorrisScreeningTab(premodel, self)
-        self.sensitivity_tab = SensitivityTab(postmodel, self)
+        self.morris_screening_tab = MorrisScreeningTab(self.workflow.stages["screening"], self)
+        self.sensitivity_tab = SensitivityTab(sensitivity, self)
         self._build_simulation_tab(simulation)
         self._build_fidelity_tab(fidelity)
         self._build_training_tab(training)
         self._build_prediction_tab(prediction)
         self.optimization_tab = OptimizationTab(optimization, self)
+
+    def _show_tools(self, page=None):
+        if page is not None:
+            self.tools_notebook.select(page)
+        self.tools_window.deiconify()
+        self.tools_window.lift()
+
+    def show_workflow_page(self, key):
+        self.tools_window.withdraw()
+        self.workflow.show(key)
+
+    def _open_model_page(self):
+        self.show_workflow_page("model")
 
     def _field(self, parent, row, label, key, width=16):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
@@ -295,6 +317,14 @@ class CSTCampaignApp(tk.Tk):
             foreground="#52606d",
         )
         note.pack(anchor="w", pady=(10, 0))
+        ttk.Button(
+            parent, text="保存训练参数 → 采样与 CST 数据", style="Accent.TButton",
+            command=lambda: self._save_and_navigate("simulation"),
+        ).pack(anchor="e", pady=(8, 0))
+
+    def _save_and_navigate(self, page):
+        if self._save_form():
+            self.show_workflow_page(page)
 
     def _toggle_parameter(self, name):
         row = self.parameter_rows[name]
@@ -324,29 +354,19 @@ class CSTCampaignApp(tk.Tk):
             self._field(sample, row, *args)
         sample.columnconfigure(1, weight=1)
 
-        paths = ttk.LabelFrame(top, text="运行与传输", style="Section.TLabelframe", padding=10)
-        paths.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        for row, args in enumerate(
-            [
-                ("CST 安装目录", "cst_dir"),
-                ("工作目录（建议非 C 盘）", "workspace"),
-                ("传输方式", "transfer_mode"),
-                ("共享目录", "shared_directory"),
-                ("Linux 主机", "scp_host"),
-                ("Linux 用户名", "scp_username"),
-            ]
-        ):
-            self._field(paths, row, *args, width=24)
-        ttk.Button(paths, text="选择…", command=self._choose_workspace).grid(
-            row=1, column=2, padx=(8, 0), pady=4
-        )
-        paths.columnconfigure(1, weight=1)
-        self.workspace_summary = ttk.Label(
-            paths,
-            text="选择后自动创建 configs、cst、data、training、logs 子目录",
-            foreground="#52606d",
-        )
-        self.workspace_summary.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        checks = ttk.LabelFrame(top, text="采集前检查", padding=12)
+        checks.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        ttk.Label(checks, text=(
+            "1. 检查环境，生成 LHS 任务。\n"
+            "2. 构建预览，在 CST 中检查结构和端口后确认。\n"
+            "3. 校准 LF/HF，再开始批量采集。\n"
+            "4. 完成后直接进入训练，无需手动传输到 WSL。"
+        ), justify="left").pack(anchor="w", pady=(0, 12))
+        ttk.Button(checks, text="查看 LF/HF 网格设置", command=lambda: self._show_tools(1)).pack(anchor="w")
+        ttk.Button(
+            checks, text="数据已收集 → 训练 MFSNN", style="Accent.TButton",
+            command=lambda: self._save_and_navigate("training_run"),
+        ).pack(anchor="w", pady=(10, 0))
 
         actions = ttk.Frame(parent, padding=(0, 14, 0, 8))
         actions.pack(fill="x")
@@ -357,8 +377,6 @@ class CSTCampaignApp(tk.Tk):
         ttk.Button(actions, text="5. 保真度校准", command=lambda: self._start("calibrate"), style="Accent.TButton").pack(side="left", padx=4)
         ttk.Button(actions, text="6. 开始/续跑仿真", command=lambda: self._start("run"), style="Accent.TButton").pack(side="left", padx=4)
         ttk.Button(actions, text="停止", command=self._stop).pack(side="left", padx=4)
-        ttk.Button(actions, text="打包数据", command=lambda: self._start("package")).pack(side="right", padx=4)
-        ttk.Button(actions, text="传入 Linux", command=lambda: self._start("transfer")).pack(side="right", padx=4)
 
         status = ttk.Frame(parent)
         status.pack(fill="x", pady=(0, 8))
@@ -374,6 +392,34 @@ class CSTCampaignApp(tk.Tk):
         self.log_text.configure(yscrollcommand=scrollbar.set)
         self.log_text.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+
+    def _build_environment_tab(self, parent):
+        ttk.Label(parent, text="统一管理资源位置。已有配置、CST 工程和数据不会因为界面重构被删除。",
+                  foreground="#52606d").pack(anchor="w", pady=(0, 10))
+        paths = ttk.LabelFrame(parent, text="运行环境与资源目录", padding=10)
+        paths.pack(fill="x")
+        fields = (
+            ("CST 安装目录", "cst_dir"),
+            ("工作目录（建议非 C 盘）", "workspace"),
+            ("传输方式", "transfer_mode"),
+            ("共享目录", "shared_directory"),
+            ("Linux 主机", "scp_host"),
+            ("Linux 用户名", "scp_username"),
+        )
+        for row, args in enumerate(fields):
+            self._field(paths, row, *args, width=50)
+        ttk.Button(paths, text="选择…", command=self._choose_workspace).grid(row=1, column=2, padx=8)
+        paths.columnconfigure(1, weight=1)
+        self.workspace_summary = ttk.Label(paths, text="资源保存在所选工作目录", foreground="#52606d")
+        self.workspace_summary.grid(row=6, column=0, columnspan=3, sticky="w", pady=8)
+        ttk.Button(parent, text="保存设置", command=self._save_form).pack(anchor="w", pady=10)
+        export = ttk.LabelFrame(parent, text="可选：独立 Linux 服务器 / 手动数据迁移", padding=10)
+        export.pack(fill="x")
+        ttk.Label(export, text="同机 WSL 训练不需要这一步；只有手动迁移或远程训练时才使用。").pack(anchor="w")
+        actions = ttk.Frame(export)
+        actions.pack(fill="x", pady=8)
+        ttk.Button(actions, text="打包数据", command=lambda: self._start("package")).pack(side="left", padx=4)
+        ttk.Button(actions, text="传入 Linux", command=lambda: self._start("transfer")).pack(side="left", padx=4)
 
     def _build_fidelity_tab(self, parent):
         ttk.Label(
@@ -425,13 +471,17 @@ class CSTCampaignApp(tk.Tk):
             foreground="#1261a0",
             wraplength=900,
         ).pack(anchor="w", pady=(16, 0))
+        ttk.Button(
+            parent, text="返回数据采集", style="Accent.TButton",
+            command=lambda: self.show_workflow_page("simulation"),
+        ).pack(anchor="w", pady=12)
 
     def _build_training_tab(self, parent):
         ttk.Label(
             parent,
             text=(
                 "仿真数据完成后，可在这里一键打包并调用 WSL2 中的 PyTorch 环境训练。"
-                "训练完成后，新模型会自动连接到下一页。"
+                "训练完成后，新模型会自动连接，可直接进入第 3 步优化。"
             ),
             foreground="#52606d",
         ).pack(anchor="w", pady=(0, 10))
@@ -476,6 +526,7 @@ class CSTCampaignApp(tk.Tk):
             actions, text="停止训练", command=self._stop_wsl_training, state="disabled"
         )
         self.training_stop_button.pack(side="left", padx=6)
+        ttk.Button(actions, text="进入最优解搜索 →", command=lambda: self.show_workflow_page("pso")).pack(side="right")
 
         self.training_status = ttk.Label(parent, text="尚未开始训练", foreground="#1261a0")
         self.training_status.pack(anchor="w")
@@ -633,7 +684,9 @@ class CSTCampaignApp(tk.Tk):
 
     def _save_form(self):
         try:
-            c = self.config_data
+            # Invalid form entries must not partially mutate the active
+            # experiment while another page still reads its configuration.
+            c = copy.deepcopy(self.config_data)
             c["sampling"].update(
                 lf_designs=int(self.variables["lf_designs"].get()),
                 hf_designs=int(self.variables["hf_designs"].get()),
@@ -689,6 +742,9 @@ class CSTCampaignApp(tk.Tk):
             return False
 
     def _choose_config(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请先停止并等待当前任务结束，再切换实验配置。")
+            return
         path = filedialog.askopenfilename(
             title="选择实验配置（不要选择 antennas 目录中的配方）",
             filetypes=[("实验 JSON 配置", "*.json")],
@@ -704,6 +760,11 @@ class CSTCampaignApp(tk.Tk):
             self.model_predictor = None
             self.model_metadata = None
             self.prediction_frame = None
+            self.prediction_parameters = None
+            self.prediction_output_path = None
+            if self._parameter_scroll_job is not None:
+                self.after_cancel(self._parameter_scroll_job)
+                self._parameter_scroll_job = None
             self._write_settings(self.config_path, loaded["project"].get("workspace", ""))
             for child in self.winfo_children():
                 child.destroy()
@@ -720,6 +781,9 @@ class CSTCampaignApp(tk.Tk):
             self._choose_config()
 
     def _choose_workspace(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("任务运行中", "请先停止并等待当前任务结束，再切换工作目录。")
+            return
         current = self.variables.get("workspace")
         initial = current.get().strip() if current else ""
         if not initial or not Path(initial).is_absolute() or not Path(initial).exists():
@@ -1173,9 +1237,7 @@ class CSTCampaignApp(tk.Tk):
                     metric_text = ""
                     if rmse is not None and mae is not None:
                         metric_text = f" · RMSE={float(rmse):.6f} · MAE={float(mae):.6f}"
-                    self._set_training_running(
-                        False, f"训练完成{metric_text} · 模型已自动连接到第 6 页"
-                    )
+                    self._set_training_running(False, f"训练完成{metric_text} · 模型已自动连接到优化模块")
                     self._write_settings(
                         self.config_path, self.variables["workspace"].get().strip()
                     )
@@ -1183,7 +1245,7 @@ class CSTCampaignApp(tk.Tk):
                     messagebox.showinfo(
                         "MFSNN 训练完成",
                         f"模型：{result.model_path}\n{metric_text.lstrip(' · ')}\n\n"
-                        "现在可进入第 6 页直接预测、第 2 页做模型后精细敏感度，或进入第 7 页运行 PSO 优化。",
+                        "现在可进入第 3 步：模型加载与单点检查，或 PSO 优化与 HF 验证。",
                     )
                 elif event[0] == "training_error":
                     self._set_training_running(False, "训练未完成，请查看日志最后一行")
@@ -1235,17 +1297,17 @@ class CSTCampaignApp(tk.Tk):
                             self.sensitivity_tab.handle_event(event[1], event[2])
                 elif event[0] == "morris":
                     if self.morris_screening_tab:
-                        if event[1] == "log":
+                        if event[1] in ("log", "domain_log"):
                             morris_logs.append(str(event[2]))
-                        elif event[1] == "progress":
-                            latest_morris_progress = event[2]
+                        elif event[1] in ("progress", "domain_progress"):
+                            latest_morris_progress = (event[1], event[2])
                         else:
                             if morris_logs:
                                 self.morris_screening_tab.append_log_batch(morris_logs)
                                 morris_logs.clear()
                             if latest_morris_progress is not None:
                                 self.morris_screening_tab.handle_event(
-                                    "progress", latest_morris_progress
+                                    *latest_morris_progress
                                 )
                                 latest_morris_progress = None
                             self.morris_screening_tab.handle_event(event[1], event[2])
@@ -1351,7 +1413,7 @@ class CSTCampaignApp(tk.Tk):
         if latest_sensitivity_progress and self.sensitivity_tab:
             self.sensitivity_tab.handle_event("progress", latest_sensitivity_progress)
         if latest_morris_progress and self.morris_screening_tab:
-            self.morris_screening_tab.handle_event("progress", latest_morris_progress)
+            self.morris_screening_tab.handle_event(*latest_morris_progress)
         self.after(60 if not self.events.empty() else 180, self._poll_events)
 
     def _append_log(self, message):

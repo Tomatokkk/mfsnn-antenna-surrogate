@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from shared.config import initialize_workspace
+from shared.constraints import design_validator
 
 from .candidate import (
     Candidate,
@@ -113,7 +114,7 @@ class OptimizationController:
             f"Starting PSO: population={self.settings.pso.population_size}, "
             f"iterations={self.settings.pso.iterations}, seed={self.settings.pso.random_seed}"
         )
-        optimizer = AntennaOptimizer(self.surrogate, self.settings)
+        optimizer = AntennaOptimizer(self.surrogate, self.settings, design_validator(self.config))
         for warning in optimizer.warnings:
             self.log("WARNING: " + warning)
 
@@ -186,6 +187,7 @@ class OptimizationController:
             "model_batch_requests": result.model_batch_requests,
             "design_curves_predicted": result.design_curves_predicted,
             "network_rows_predicted": result.network_rows_predicted,
+            "invalid_geometry_candidates": result.invalid_geometry_candidates,
             "stopped": result.pso_result.stopped,
         }
         with (self.output_dir / "best_parameters.json").open("w", encoding="utf-8") as handle:

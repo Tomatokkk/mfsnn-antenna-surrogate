@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 
 from windows_cst_runner.controller import CampaignController
 from windows_cst_runner.tk_performance import debounce_matplotlib_resize
+from windows_cst_runner.workflow import AdvancedSection
 from windows_cst_runner.wsl_predictor import validate_model_config
 
 from .controller import OptimizationController
@@ -59,7 +60,6 @@ class OptimizationTab:
             "random_seed": tk.StringVar(value="42"),
             "top_n": tk.StringVar(value="10"),
             "allow_extrapolation": tk.BooleanVar(value=False),
-            "adaptive": tk.BooleanVar(value=False),
         }
         self._build()
         self.parent.bind("<Map>", self._page_mapped)
@@ -75,11 +75,11 @@ class OptimizationTab:
         model.pack(fill="x", pady=(0, 6))
         self.model_status = ttk.Label(
             model,
-            text="MFSNN: Not Loaded · 请先在第 6 页连接模型",
+            text="MFSNN: 未加载 · 请先加载模型，或完成第 2 步训练",
             foreground="#a33a2b",
         )
         self.model_status.pack(side="left", fill="x", expand=True)
-        ttk.Button(model, text="连接第 6 页模型", command=self.app._load_wsl_model).pack(
+        ttk.Button(model, text="加载 / 检查模型", command=self.app._open_model_page).pack(
             side="right"
         )
 
@@ -108,47 +108,54 @@ class OptimizationTab:
             parameter_buttons, text="移除勾选", command=self._remove_checked_parameters
         ).pack(side="left", padx=6)
 
-        target = ttk.LabelFrame(setup, text="优化目标与 PSO", padding=8)
+        target = ttk.LabelFrame(setup, text="优化目标与搜索预算", padding=8)
         target.pack(fill="x", pady=(0, 6))
         fields = (
-            ("Start Frequency (GHz)", "start_ghz"),
-            ("Stop Frequency (GHz)", "stop_ghz"),
-            ("Target S11 (dB)", "target_s11_db"),
-            ("Penalty alpha", "penalty_alpha"),
-            ("Population Size", "population_size"),
-            ("Iterations", "iterations"),
-            ("Inertia w start", "inertia_weight"),
-            ("Inertia w end", "inertia_weight_end"),
-            ("Cognitive c1", "cognitive"),
-            ("Social c2", "social"),
-            ("Velocity limit (span)", "velocity_limit"),
-            ("Random Seed", "random_seed"),
-            ("Top-N candidates", "top_n"),
+            ("起始频率 (GHz)", "start_ghz"),
+            ("终止频率 (GHz)", "stop_ghz"),
+            ("目标 S11 (dB)", "target_s11_db"),
+            ("粒子数量", "population_size"),
+            ("迭代次数", "iterations"),
+            ("候选数量 Top-N", "top_n"),
         )
-        for row, (label, key) in enumerate(fields):
-            ttk.Label(target, text=label).grid(row=row, column=0, sticky="w", pady=2)
-            ttk.Entry(target, textvariable=self.variables[key], width=14).grid(
-                row=row, column=1, sticky="ew", padx=(8, 0), pady=2
+        for index, (label, key) in enumerate(fields):
+            row, group = divmod(index, 2)
+            column = group * 2
+            ttk.Label(target, text=label).grid(row=row, column=column, sticky="w", pady=2)
+            ttk.Entry(target, textvariable=self.variables[key], width=9).grid(
+                row=row, column=column + 1, sticky="ew", padx=(8, 8), pady=2
             )
-        ttk.Label(target, text="Fitness Mode").grid(row=0, column=2, sticky="w", padx=(14, 4))
+        ttk.Label(target, text="优化模式").grid(row=3, column=0, sticky="w", pady=4)
         ttk.Combobox(
             target,
             textvariable=self.variables["fitness_mode"],
             values=list(MODE_LABELS),
             state="readonly",
             width=27,
-        ).grid(row=0, column=3, sticky="ew", pady=2)
+        ).grid(row=3, column=1, columnspan=3, sticky="ew", pady=4)
+        self.advanced_section = AdvancedSection(setup, "高级：PSO 系数、随机种子与外推")
+        self.advanced_section.pack(fill="x", pady=(0, 6))
+        advanced = self.advanced_section.body
+        advanced_fields = (
+            ("惩罚系数 alpha", "penalty_alpha"),
+            ("随机种子", "random_seed"),
+            ("惯性 w 初值", "inertia_weight"),
+            ("惯性 w 终值", "inertia_weight_end"),
+            ("个体系数 c1", "cognitive"),
+            ("群体系数 c2", "social"),
+            ("速度上限（范围比）", "velocity_limit"),
+        )
+        for index, (label, key) in enumerate(advanced_fields):
+            row, group = divmod(index, 2)
+            ttk.Label(advanced, text=label).grid(row=row, column=group * 2, sticky="w", pady=2)
+            ttk.Entry(advanced, textvariable=self.variables[key], width=9).grid(
+                row=row, column=group * 2 + 1, sticky="ew", padx=6, pady=2
+            )
         ttk.Checkbutton(
-            target,
+            advanced,
             text="允许超出训练域（开始时再次确认）",
             variable=self.variables["allow_extrapolation"],
-        ).grid(row=1, column=2, columnspan=2, sticky="w", padx=(14, 0), pady=3)
-        ttk.Checkbutton(
-            target,
-            text="Adaptive Optimization（第二阶段预留）",
-            variable=self.variables["adaptive"],
-            state="disabled",
-        ).grid(row=2, column=2, columnspan=2, sticky="w", padx=(14, 0), pady=3)
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=3)
         target.columnconfigure(1, weight=1)
         target.columnconfigure(3, weight=1)
 
@@ -156,18 +163,18 @@ class OptimizationTab:
         actions.pack(fill="x", pady=(2, 0))
         self.start_button = ttk.Button(
             actions,
-            text="Start Optimization",
+            text="开始 PSO 优化",
             command=self.start,
             state="disabled",
             style="Accent.TButton",
         )
         self.start_button.pack(side="left", padx=(0, 4))
         self.pause_button = ttk.Button(
-            actions, text="Pause", command=self.toggle_pause, state="disabled"
+            actions, text="暂停", command=self.toggle_pause, state="disabled"
         )
         self.pause_button.pack(side="left", padx=4)
         self.stop_button = ttk.Button(
-            actions, text="Stop", command=self.stop, state="disabled"
+            actions, text="停止", command=self.stop, state="disabled"
         )
         self.stop_button.pack(side="left", padx=4)
 
@@ -194,7 +201,7 @@ class OptimizationTab:
         toolbar.pack(fill="x", pady=(0, 5))
         self.verify_button = ttk.Button(
             toolbar,
-            text="Run CST HF Verification",
+            text="运行 CST HF 验证",
             command=self.verify,
             state="disabled",
             style="Accent.TButton",
@@ -368,7 +375,7 @@ class OptimizationTab:
         self.result = None
         self.controller = None
         self.start_button.configure(state="disabled")
-        self.pause_button.configure(state="normal", text="Pause")
+        self.pause_button.configure(state="normal", text="暂停")
         self.stop_button.configure(state="normal")
         self.verify_button.configure(state="disabled")
         self.status.configure(text="正在启动 WSL 常驻模型服务…")
@@ -419,10 +426,10 @@ class OptimizationTab:
         self.paused = not self.paused
         if self.paused:
             self.controller.pause()
-            self.pause_button.configure(text="Resume")
+            self.pause_button.configure(text="继续")
         else:
             self.controller.resume()
-            self.pause_button.configure(text="Pause")
+            self.pause_button.configure(text="暂停")
 
     def stop(self):
         if self.controller:
@@ -475,7 +482,7 @@ class OptimizationTab:
             self.history_x = [item.iteration for item in payload.pso_result.history]
             self.history_y = [item.best_fitness for item in payload.pso_result.history]
             self.start_button.configure(state="normal")
-            self.pause_button.configure(state="disabled", text="Pause")
+            self.pause_button.configure(state="disabled", text="暂停")
             self.stop_button.configure(state="disabled")
             self.verify_button.configure(state="normal")
             self._populate_candidates()

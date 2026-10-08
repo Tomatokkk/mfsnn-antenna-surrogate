@@ -92,6 +92,16 @@ class TestCampaign(unittest.TestCase):
 
 
 class TestTouchstoneContract(unittest.TestCase):
+    def test_malformed_or_nonfinite_touchstone_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "s11.s1p"
+            job = {"design_id": "test", "fidelity": "hf", "design": {}}
+            for data in ("2 nan 0\n", "2 0.1 0\n1 0.2 0\n", "2 0.1 0 99\n"):
+                source.write_text("# GHz S RI R 50\n" + data, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    _parse_touchstone(source, root / "s11.csv", job)
+
     def test_ri_touchstone_is_converted_to_training_csv(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

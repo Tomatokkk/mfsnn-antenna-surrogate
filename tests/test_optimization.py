@@ -114,11 +114,36 @@ class TestAntennaOptimizer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds the surrogate training domain"):
             AntennaOptimizer(FakeSurrogate(), settings)
 
+    def test_geometry_invalid_particles_are_never_predicted_or_ranked(self):
+        class CheckedSurrogate(FakeSurrogate):
+            def predict_s11(self, parameters, frequencies):
+                if parameters["x"] < 0.55:
+                    raise AssertionError("Invalid geometry sent to surrogate")
+                return super().predict_s11(parameters, frequencies)
+        result = AntennaOptimizer(
+            CheckedSurrogate(), self._settings(),
+            design_validator=lambda parameters: parameters["x"] >= 0.55,
+        ).run()
+        self.assertGreaterEqual(result.best.parameters["x"], 0.55)
+        self.assertTrue(all(item.parameters["x"] >= 0.55 for item in result.top_candidates))
+
+    def test_invalid_geometry_baseline_is_rejected_before_prediction(self):
+        with self.assertRaisesRegex(ValueError, "几何约束"):
+            AntennaOptimizer(FakeSurrogate(), self._settings(), lambda _: False).run()
+
+    def test_unoptimized_baseline_parameter_cannot_extrapolate_silently(self):
+        settings = self._settings()
+        settings.baseline_parameters["fixed"] = 99
+        with self.assertRaisesRegex(ValueError, "Baseline fixed"):
+            AntennaOptimizer(FakeSurrogate(), settings)
+
     def test_controller_writes_reproducible_first_stage_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
             config = copy.deepcopy(DEFAULT_CONFIG)
             config["project"]["workspace"] = directory
             config["antenna"]["variables"] = {"x": [0.0, 1.0], "fixed": [1.0, 2.0]}
+            config["antenna"]["name"] = "fake_test"
+            config["antenna"]["screening"] = {"constraints": []}
             settings = self._settings()
             controller = OptimizationController(config, FakeSurrogate(), settings)
             result = controller.run()
@@ -140,6 +165,8 @@ class TestAntennaOptimizer(unittest.TestCase):
             config = copy.deepcopy(DEFAULT_CONFIG)
             config["project"]["workspace"] = directory
             config["antenna"]["variables"] = {"x": [0.0, 1.0], "fixed": [1.0, 2.0]}
+            config["antenna"]["name"] = "fake_test"
+            config["antenna"]["screening"] = {"constraints": []}
             surrogate = FakeSurrogate()
             result_csv = Path(directory) / "fake_cst.csv"
 

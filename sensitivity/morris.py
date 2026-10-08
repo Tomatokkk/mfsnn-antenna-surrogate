@@ -58,7 +58,9 @@ class MorrisSettings:
             raise ValueError("候选轨迹数不能少于最终轨迹数")
         if self.metric not in MORRIS_METRICS:
             raise ValueError(f"Unsupported Morris metric: {self.metric}")
-        if not float(self.start_ghz) < float(self.stop_ghz):
+        if not np.isfinite([self.start_ghz, self.stop_ghz, self.target_s11_db, self.target_frequency_ghz]).all():
+            raise ValueError("频率和目标指标必须为有限数值")
+        if not 0 < float(self.start_ghz) < float(self.stop_ghz):
             raise ValueError("起始频率必须小于终止频率")
         if not self.start_ghz <= self.target_frequency_ghz <= self.stop_ghz:
             raise ValueError("目标共振频率必须位于分析频段内")
@@ -71,7 +73,7 @@ class MorrisSettings:
         if int(self.minimum_sensitive_parameters) < 1:
             raise ValueError("minimum_sensitive_parameters 至少为 1")
         for name, limits in parameter_bounds.items():
-            if len(limits) != 2 or float(limits[0]) >= float(limits[1]):
+            if len(limits) != 2 or not np.isfinite(limits).all() or float(limits[0]) >= float(limits[1]):
                 raise ValueError(f"{name} 的候选范围无效：{limits}")
 
     def to_dict(self) -> Dict:

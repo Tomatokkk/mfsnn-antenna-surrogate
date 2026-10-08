@@ -19,11 +19,12 @@ approximated by
 
     P = {x: mu(x) - kappa*sigma(x) <= f_best + epsilon}.
 
-The returned parameter intervals enclose robust quantiles of P with padding.
+The returned parameter intervals enclose ALL sampled points in P with padding,
+including competitive observations. Low-sensitivity dimensions stay open.
 Points outside those intervals having the smallest lower confidence bound are
 returned as challenges.  Consequently, repeated evaluation of challenge
 points is an explicit attempt to disprove, rather than merely confirm, the
-range hypothesis.  The resulting certificate is statistical/empirical; it is
+range hypothesis.  The resulting report is empirical; it is
 not represented as a mathematical proof of the continuous black-box optimum.
 """
 
@@ -31,13 +32,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
 
 from mfsnn.sampling import latin_hypercube_sampling
+from .range_search import partition_unit_domain
 
 
 @dataclass(frozen=True)
@@ -55,12 +57,16 @@ class DomainDiscoverySettings:
     sensitivity_coverage: float = 0.90
     minimum_sensitive_parameters: int = 2
     random_seed: int = 42
+    partition_budget: int = 128
+    lipschitz_constant: Optional[float] = None
+    simulation_error_bound: float = 0.0
+    optimality_tolerance: float = 0.5
 
     def validate(self, bounds: Mapping[str, Sequence[float]]) -> None:
         if not bounds:
             raise ValueError("设计域发现至少需要一个候选参数")
         for name, limits in bounds.items():
-            if len(limits) != 2 or float(limits[0]) >= float(limits[1]):
+            if len(limits) != 2 or not np.isfinite(limits).all() or float(limits[0]) >= float(limits[1]):
                 raise ValueError(f"{name} 的参数范围无效：{limits}")
         if self.initial_samples < max(12, 3 * len(bounds)):
             raise ValueError("初始探索样本过少；至少需要 max(12, 3×参数数)")
@@ -72,7 +78,7 @@ class DomainDiscoverySettings:
             raise ValueError("候选池至少需要 1000 点")
         if self.ensemble_size < 8:
             raise ValueError("不确定度集成至少需要 8 个模型")
-        if self.confidence_kappa <= 0:
+        if not np.isfinite(self.confidence_kappa) or self.confidence_kappa <= 0:
             raise ValueError("confidence_kappa 必须大于零")
         if not 0 < self.objective_tolerance_fraction < 1:
             raise ValueError("objective_tolerance_fraction 必须在 (0, 1) 内")
@@ -84,6 +90,16 @@ class DomainDiscoverySettings:
             raise ValueError("sensitivity_coverage 必须在 (0, 1] 内")
         if self.minimum_sensitive_parameters < 1:
             raise ValueError("minimum_sensitive_parameters 至少为 1")
+        if not 2 <= self.partition_budget <= 8192:
+            raise ValueError("区域划分数必须在 2～8192 内")
+        if self.lipschitz_constant is not None and (
+            not np.isfinite(self.lipschitz_constant) or self.lipschitz_constant <= 0
+        ):
+            raise ValueError("全域 Lipschitz 上界 K 必须为有限正数，未知时留空")
+        if not np.isfinite([self.simulation_error_bound, self.optimality_tolerance]).all() or (
+            self.simulation_error_bound < 0 or self.optimality_tolerance < 0
+        ):
+            raise ValueError("仿真误差上界和最优容差必须为有限非负数")
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -101,6 +117,7 @@ class DomainDiscoveryResult:
     cross_validation_rmse: float
     objective_tolerance: float
     certificate: Dict[str, object]
+    partition_cells: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _stable_id(payload: Mapping) -> str:
@@ -327,7 +344,7 @@ def _select_sensitive(
     frame["classification"] = np.where(
         frame["selected"],
         np.where(frame["interaction_ratio"] >= 1.0, "敏感/交互保护", "敏感/保留"),
-        "低敏感/固定后复查",
+        "低敏感/保留范围复查",
     )
     return frame
 
@@ -340,8 +357,10 @@ def _padded_interval(
     minimum_fraction: float,
 ) -> tuple[float, float]:
     span = original_upper - original_lower
-    lower = float(np.quantile(values, quantile))
-    upper = float(np.quantile(values, 1.0 - quantile))
+    # A quantile can silently discard a small, disconnected optimum basin.
+    # Keep the legacy argument for config compatibility, but never trim tails.
+    lower = float(np.min(values))
+    upper = float(np.max(values))
     padding = 0.05 * span
     lower, upper = max(original_lower, lower - padding), min(original_upper, upper + padding)
     minimum_width = minimum_fraction * span
@@ -380,6 +399,8 @@ def discover_parameter_domain(
     if len(clean) < max(8, 2 * len(names)):
         raise ValueError("有效探索样本不足，无法建立设计域模型")
     unit = _normalize(clean, bounds)
+    if np.any((unit < -1e-10) | (unit > 1.0 + 1e-10)):
+        raise ValueError("探索样本超出原始范围，不能混用不同设计域的数据")
     objective = clean["objective"].to_numpy(dtype=float)
     model = _RBFEnsemble(settings.ensemble_size, settings.random_seed).fit(unit, objective)
 
@@ -389,6 +410,8 @@ def discover_parameter_domain(
         int(settings.random_seed) + 1709,
     )
     pool_unit = pool_frame[names].to_numpy(dtype=float)
+    boxes_low, boxes_high = partition_unit_domain(len(names), settings.partition_budget)
+    pool_unit = np.vstack((pool_unit, (boxes_low + boxes_high) / 2.0))
     if validator is not None:
         pool_physical = _physical(pool_unit, bounds)
         feasible = np.asarray(
@@ -433,27 +456,26 @@ def discover_parameter_domain(
 
     range_records = []
     range_lookup = {}
+    competitive = clean.loc[clean["objective"] <= threshold, names].to_numpy(dtype=float)
     for dimension, name in enumerate(names):
         original_lower, original_upper = map(float, bounds[name])
         if name in selected_names:
             lower, upper = _padded_interval(
-                physical[potential, dimension],
+                np.concatenate((physical[potential, dimension], competitive[:, dimension])),
                 original_lower,
                 original_upper,
                 float(settings.potential_quantile),
                 float(settings.minimum_range_fraction),
             )
         else:
-            # Non-selected parameters are not claimed to have an optimum
-            # range.  They are fixed provisionally and must be perturbed again
-            # around the final optimum before the certificate can be High.
-            value = float(best[name])
-            lower = upper = value
+            # Low importance is not proof that freezing this dimension is safe.
+            lower, upper = original_lower, original_upper
         range_lookup[name] = (lower, upper)
         range_records.append(
             {
                 "parameter": name,
                 "selected": name in selected_names,
+                "training_selected": True,
                 "original_lower": original_lower,
                 "original_upper": original_upper,
                 "recommended_lower": lower,
@@ -537,10 +559,8 @@ def discover_parameter_domain(
     challenge_infill["purpose"] = "outside_range_challenge"
     infill = pd.concat([exploitation, challenge_infill], ignore_index=True)
 
-    outside_optimistic = (
-        float(np.min(lower_confidence[outside])) if np.any(outside) else float("inf")
-    )
-    outside_excluded = bool(outside_optimistic >= float(best["objective"]) - tolerance)
+    outside_optimistic = float(np.min(lower_confidence[outside])) if np.any(outside) else None
+    outside_excluded = bool(outside_optimistic is None or outside_optimistic > threshold)
     best_unit = unit[best_index]
     original_boundary_risk = bool(np.any((best_unit < 0.03) | (best_unit > 0.97)))
     rmse_ratio = float(model.cv_rmse / max(objective_span, 1e-12))
@@ -554,7 +574,11 @@ def discover_parameter_domain(
     certificate = {
         "level": level,
         "score": int(score),
-        "scope": "candidate-pool empirical certificate",
+        "scope": "finite candidate-pool empirical evidence, not a coverage probability",
+        "claim_type": "empirical_proposal",
+        "global_optimum_certified": False,
+        "conditional_optimum_enclosure": False,
+        "range_status": "等待 HF 验证；仅为候选范围",
         "sample_count": int(len(clean)),
         "candidate_pool_size": int(len(candidates)),
         "cv_rmse": float(model.cv_rmse),

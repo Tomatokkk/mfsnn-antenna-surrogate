@@ -52,6 +52,13 @@ class OptimizationSettings:
             )
         warnings = []
         model_bounds = metadata.get("bounds", {})
+        for name in model_names:
+            value = float(self.baseline_parameters[name])
+            if not np.isfinite(value):
+                raise ValueError(f"Non-finite baseline parameter: {name}")
+            trained = model_bounds.get(name)
+            if trained and not float(trained[0]) <= value <= float(trained[1]):
+                warnings.append(f"Baseline {name}={value:g} exceeds training domain {trained}")
         for name, limits in self.parameter_bounds.items():
             lower, upper = map(float, limits)
             if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
@@ -104,12 +111,15 @@ class OptimizationResult:
     design_curves_predicted: int
     network_rows_predicted: int
     warnings: list[str]
+    invalid_geometry_candidates: int = 0
 
 
 class AntennaOptimizer:
-    def __init__(self, surrogate: SurrogateInterface, settings: OptimizationSettings):
+    def __init__(self, surrogate: SurrogateInterface, settings: OptimizationSettings,
+                 design_validator: Optional[Callable[[Mapping[str, float]], bool]] = None):
         self.surrogate = surrogate
         self.settings = settings
+        self.design_validator = design_validator
         self.warnings = settings.validate(surrogate.metadata)
         self.parameter_names = list(settings.parameter_bounds)
         self.objective = S11Objective(settings.objective)
@@ -123,9 +133,12 @@ class AntennaOptimizer:
         self._prediction_seconds = 0.0
         self._model_batch_requests = 0
         self._design_curves_predicted = 0
+        self._invalid_geometry_candidates = 0
 
     def _predict_one(self, parameters):
         started = time.perf_counter()
+        if self.design_validator and not self.design_validator(parameters):
+            raise ValueError("设计违反天线几何约束，请先修改固定值或代表参数")
         self._model_batch_requests += 1
         self._design_curves_predicted += 1
         try:
@@ -178,14 +191,24 @@ class AntennaOptimizer:
 
         def evaluate(positions):
             designs = [self._parameters(position) for position in positions]
-            responses = self._predict_many(designs)
+            valid_indices = [index for index, design in enumerate(designs)
+                             if self.design_validator is None or self.design_validator(design)]
+            self._invalid_geometry_candidates += len(designs) - len(valid_indices)
+            fitness = np.full(len(designs), np.inf)
+            if not valid_indices:
+                return fitness
+            valid_designs = [designs[index] for index in valid_indices]
+            responses = self._predict_many(valid_designs)
+            if len(responses) != len(valid_designs):
+                raise ValueError("Surrogate returned the wrong number of design curves")
             candidates = [
                 self._candidate(parameters, response)
-                for parameters, response in zip(designs, responses)
+                for parameters, response in zip(valid_designs, responses)
             ]
             latest.clear()
             latest.update({candidate.key(): candidate for candidate in candidates})
-            return np.asarray([candidate.fitness for candidate in candidates], dtype=float)
+            fitness[valid_indices] = [candidate.fitness for candidate in candidates]
+            return fitness
 
         def on_iteration(state: PSOIteration):
             parameters = self._parameters(state.best_position)
@@ -231,4 +254,5 @@ class AntennaOptimizer:
                 self._design_curves_predicted * int(self.settings.evaluation_points)
             ),
             warnings=self.warnings,
+            invalid_geometry_candidates=self._invalid_geometry_candidates,
         )
