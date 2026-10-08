@@ -21,6 +21,20 @@ _COMPARISONS = {
 }
 
 
+def geometry_constraints(config):
+    constraints = list(config.get("antenna", {}).get("screening", {}).get("constraints", []))
+    if config.get("antenna", {}).get("name") == "paper_2024_antenna1_wideband_monopole":
+        # Broad, explicitly supplied engineering bounds must not admit metal
+        # outside the board. Existing nominal CPW designs remain unchanged.
+        constraints.extend([
+            "Rx > 0", "Ry > 0", "Gx > 0", "Gy > 0", "H1 >= 0",
+            "w0 > 0", "g > 0", "w1 >= 0", "board_width > 0", "board_length > 0",
+            "w0/2 + g + Gx <= board_width/2",
+            "Gy + H1 + g + 2*Ry <= board_length", "w1 <= Gx", "2*Rx <= board_width",
+        ])
+    return list(dict.fromkeys(constraints))
+
+
 def evaluate_constraint(expression: str, values: Mapping[str, float]) -> bool:
     """Evaluate a deliberately small arithmetic/comparison expression."""
 
@@ -54,17 +68,7 @@ def evaluate_constraint(expression: str, values: Mapping[str, float]) -> bool:
 
 
 def design_validator(config: Mapping) -> Optional[Callable[[Mapping[str, float]], bool]]:
-    constraints = list(config.get("antenna", {}).get("screening", {}).get("constraints", []))
-    if (
-        not constraints
-        and config.get("antenna", {}).get("name")
-        == "paper_2024_antenna1_wideband_monopole"
-    ):
-        constraints = [
-            "w0/2 + g + Gx <= board_width/2",
-            "Gy + H1 + g + 2*Ry <= board_length",
-            "w1 <= Gx",
-        ]
+    constraints = geometry_constraints(config)
     if not constraints:
         return None
     fixed = {name: float(value) for name, value in config["antenna"].get("fixed", {}).items()}

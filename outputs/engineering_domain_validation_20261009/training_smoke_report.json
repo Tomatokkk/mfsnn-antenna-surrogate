@@ -1,0 +1,90 @@
+{
+  "scope": "Existing trainer + checkpoint load + PSO, analytic EM fixture only; not CST or CPW accuracy",
+  "training_seconds": 7.943181699956767,
+  "metrics": {
+    "rmse": 0.0007018198957666755,
+    "mae": 0.0005681101465597749,
+    "rmse_per_output": [
+      0.000762729556299746,
+      0.0006350954645313323
+    ],
+    "mae_per_output": [
+      0.0006255636690184474,
+      0.0005106566823087633
+    ],
+    "lf_train_designs": 54,
+    "hf_train_designs": 20,
+    "test_designs": 24,
+    "test_rows": 744,
+    "lf_best_epoch": 249,
+    "hf_best_epoch": 349,
+    "device": "cpu",
+    "plotted_design_id": "analytic_2_0"
+  },
+  "pso_runs": [
+    {
+      "seed": 3,
+      "Rx": 11.837357438907512,
+      "predicted_worst_s11_db": -19.7576501996392,
+      "analytic_hf_worst_s11_db": -19.699946974363286,
+      "passes_minus10": true,
+      "absolute_parameter_error_mm": 0.01235743890751273,
+      "objective_regret_db": 5.540364493583638e-05
+    },
+    {
+      "seed": 11,
+      "Rx": 11.837704548855145,
+      "predicted_worst_s11_db": -19.757650284577664,
+      "analytic_hf_worst_s11_db": -19.699943818167277,
+      "passes_minus10": true,
+      "absolute_parameter_error_mm": 0.012704548855145603,
+      "objective_regret_db": 5.855984094438327e-05
+    },
+    {
+      "seed": 29,
+      "Rx": 11.837412611067254,
+      "predicted_worst_s11_db": -19.757650245993574,
+      "analytic_hf_worst_s11_db": -19.69994647853847,
+      "passes_minus10": true,
+      "absolute_parameter_error_mm": 0.012412611067254886,
+      "objective_regret_db": 5.589946974993154e-05
+    },
+    {
+      "seed": 47,
+      "Rx": 11.837441405237081,
+      "predicted_worst_s11_db": -19.757650247925348,
+      "analytic_hf_worst_s11_db": -19.699946218891935,
+      "passes_minus10": true,
+      "absolute_parameter_error_mm": 0.012441405237082037,
+      "objective_regret_db": 5.615911628709114e-05
+    },
+    {
+      "seed": 71,
+      "Rx": 11.837441236304366,
+      "predicted_worst_s11_db": -19.757650232863686,
+      "analytic_hf_worst_s11_db": -19.69994622041701,
+      "passes_minus10": true,
+      "absolute_parameter_error_mm": 0.01244123630436711,
+      "objective_regret_db": 5.6157591210137525e-05
+    }
+  ],
+  "initial_range": {
+    "Rx": [
+      5.0,
+      8.15
+    ]
+  },
+  "allowed_engineering_range": {
+    "Rx": [
+      5.0,
+      15.5
+    ]
+  },
+  "training_range": [
+    9.880859375,
+    13.12109375
+  ],
+  "initial_range_contains_optimum": false,
+  "true_optimum_Rx": 11.825,
+  "all_targets_reached": true
+}

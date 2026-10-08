@@ -24,6 +24,7 @@ from .cst_screening import CSTMorrisController
 from .domain_controller import CSTDomainDiscoveryController
 from .domain_discovery import DomainDiscoverySettings
 from .morris import RESONANCE_FREQUENCY_ERROR, MorrisSettings
+from .engineering_domain import EngineeringDomain
 
 
 MORRIS_METRIC_LABELS = {
@@ -311,7 +312,7 @@ class MorrisScreeningTab:
         columns = ("parameter", "sensitivity", "original", "range", "evidence")
         self.domain_tree = ttk.Treeview(results, columns=columns, show="headings", height=12)
         for key, title, width in (("parameter", "参数", 75), ("sensitivity", "敏感性", 125),
-                                  ("original", "原始范围", 120), ("range", "建议训练范围", 130),
+                                  ("original", "工程硬范围", 120), ("range", "建议训练范围", 130),
                                   ("evidence", "范围性质", 170)):
             self.domain_tree.heading(key, text=title)
             self.domain_tree.column(key, width=width, anchor="center")
@@ -335,7 +336,8 @@ class MorrisScreeningTab:
         return json.dumps({"bounds": bounds, "baseline": baseline, "objective": settings.to_dict(),
                            "antenna": self.app.config_data.get("antenna"),
                            "frequency": self.app.config_data.get("frequency"),
-                           "fidelity": self.app.config_data.get("fidelity")}, sort_keys=True)
+                           "fidelity": self.app.config_data.get("fidelity"),
+                           "engineering_domain": self.app.config_data.get("engineering_domain", {})}, sort_keys=True)
 
     def _range_signature(self):
         return self._input_signature() + json.dumps(self._domain_settings().to_dict(), sort_keys=True)
@@ -375,6 +377,15 @@ class MorrisScreeningTab:
             f"已继承 {len(bounds)} 个候选参数及其原始范围。\n敏感/交互保护参数：{', '.join(sensitive)}\n"
             f"目标频段：{settings.start_ghz:g}～{settings.stop_ghz:g} GHz。\n低敏感参数仍参与探索与复查。"
         ))
+        try:
+            engineering = EngineeringDomain.from_config(bounds, self.app.config_data).apply_cpw_envelope(self.app.config_data, self._arguments()[1])
+        except ValueError as error:
+            messagebox.showerror("工程边界配置无效", str(error))
+            return
+        if engineering.expanded:
+            self.inherited_summary.configure(text=self.inherited_summary.cget("text") + "\n配置提供了更宽工程硬范围，第二步会探索初始范围之外，不用旧代理模型外推。")
+        elif engineering.geometric_caps:
+            self.inherited_summary.configure(text=self.inherited_summary.cget("text") + "\n已按基板包络排除几何不可能的上界部分。")
         self.steps.select(self.range_page)
 
     def _render_parameters(self):
@@ -672,6 +683,10 @@ class MorrisScreeningTab:
             text += f"\n条件性最优性差距上界：{certificate['optimality_gap_bound']:.5g}（指标单位）"
         if certificate.get("lipschitz_assumption_error"):
             text += f"\nK/误差界与观测不一致：{certificate['lipschitz_assumption_error']}"
+        floor = certificate.get("power_floor_assessment", {})
+        if floor.get("observed_reflected_fraction") is not None:
+            text += f"\n最好 HF 的最差频点反射功率：{100 * floor['observed_reflected_fraction']:.4g}%"
+            text += "\n剩余收益已小（在误差界成立时）" if floor.get("stop_supported") else "\n不能据此认定收益饱和；保留工程范围继续训练/探索。"
         self.evidence_text.configure(text=text)
         self._inputs_changed()
 
@@ -695,6 +710,10 @@ class MorrisScreeningTab:
             messagebox.showinfo("没有推荐变量", "当前结果未推荐训练变量，请检查指标、范围和筛选结果。")
             return
         excluded = set(ranges.index) - recommended
+        if self.domain_result.certificate.get("hf_validated") is False and not messagebox.askyesno(
+            "只复制工程范围，不代表数据合格", "LF/HF 验证未通过或证据不足。当前只提供有限工程边界，不能据此批准数据质量。\n请在正式采样前完成网格/端口检查和保真度校准。是否仍仅复制这些范围到训练准备页？"
+        ):
+            return
         if excluded and not messagebox.askyesno("确认缩减设计空间", (
             f"你将固定：{', '.join(sorted(excluded))}。\n低敏感不代表无影响，范围保留结论不再覆盖原始全参数空间。\n是否接受这个限制并继续？"
         )):
@@ -727,7 +746,7 @@ class MorrisScreeningTab:
             for key in ("start_ghz", "stop_ghz", "target_s11_db"):
                 self.app.optimization_tab.variables[key].set(self.variables[key].get())
         self.app.config_data["parameter_selection"] = {
-            "range_algorithm_version": 2,
+            "range_algorithm_version": 3,
             "source_directory": str(self.range_controller.output_dir) if self.range_controller else None,
             "range_claim_type": self.domain_result.certificate.get("claim_type"),
             "excluded_parameters": sorted(excluded),

@@ -16,6 +16,7 @@ import pandas as pd
 
 from optimization.candidate import build_s11_response
 from shared.config import PAPER_ANTENNA1_NAME, initialize_workspace
+from shared.constraints import design_validator
 from windows_cst_runner.controller import CampaignController
 
 from .cst_screening import (
@@ -31,6 +32,7 @@ from .domain_discovery import (
 )
 from .morris import MorrisResult, MorrisSettings, evaluate_response_metric
 from .range_search import finalize_range_evidence
+from .engineering_domain import EngineeringDomain, s11_power_floor_assessment
 
 
 EventCallback = Callable[[str, object], None]
@@ -58,19 +60,18 @@ class CSTDomainDiscoveryController:
         morris_result: Optional[MorrisResult] = None,
         event_callback: Optional[EventCallback] = None,
     ):
-        objective_settings.validate(parameter_bounds)
-        discovery_settings.validate(parameter_bounds)
         self.original_config = config
-        self.parameter_bounds = {
-            name: (float(value[0]), float(value[1]))
-            for name, value in parameter_bounds.items()
-        }
         self.baseline_parameters = {
             name: float(value) for name, value in baseline_parameters.items()
         }
+        self.engineering_domain = EngineeringDomain.from_config(parameter_bounds, config).apply_cpw_envelope(config, self.baseline_parameters)
+        self.parameter_bounds = dict(self.engineering_domain.hard_bounds)
+        objective_settings.validate(self.parameter_bounds)
+        discovery_settings.validate(self.parameter_bounds)
         self.objective_settings = objective_settings
         self.discovery_settings = discovery_settings
-        self.morris_result = morris_result
+        self.morris_result = morris_result if self.parameter_bounds == self.engineering_domain.initial_bounds else None
+        self.morris_prior_same_domain = self.parameter_bounds == self.engineering_domain.initial_bounds
         self.event_callback = event_callback or (lambda _event, _payload: None)
         self.config = build_screening_config(
             config, self.parameter_bounds, self.baseline_parameters, objective_settings
@@ -78,14 +79,15 @@ class CSTDomainDiscoveryController:
         self.layout = initialize_workspace(self.config)
         self.identity = _fingerprint(
             {
-                "range_algorithm_version": 2,
+                "range_algorithm_version": 3,
+                "engineering_domain": self.engineering_domain.to_dict(),
                 "antenna": self.config["antenna"],
                 "frequency": self.config["frequency"],
                 "bounds": self.parameter_bounds,
                 "objective": objective_settings.to_dict(),
                 "discovery": discovery_settings.to_dict(),
                 "morris_prior": (
-                    morris_result.parameter_sensitivity.to_dict("records") if morris_result is not None else None
+                    self.morris_result.parameter_sensitivity.to_dict("records") if self.morris_result is not None else None
                 ),
                 "lf_mesh": self.config.get("fidelity", {}).get("lf"),
                 "hf_mesh": self.config.get("fidelity", {}).get("hf"),
@@ -143,20 +145,7 @@ class CSTDomainDiscoveryController:
         self._emit("domain_log", text)
 
     def _validator(self):
-        constraints = list(
-            self.config.get("antenna", {}).get("screening", {}).get("constraints", [])
-        )
-        if not constraints and self.config.get("antenna", {}).get("name") == PAPER_ANTENNA1_NAME:
-            constraints = list(PAPER_ANTENNA1_SCREENING_CONSTRAINTS)
-        if not constraints:
-            return None
-        fixed = dict(self.config["antenna"].get("fixed", {}))
-
-        def validate(design):
-            values = {**fixed, **self.baseline_parameters, **design}
-            return all(_evaluate_constraint(expression, values) for expression in constraints)
-
-        return validate
+        return design_validator(self.config)
 
     def _task_rows(
         self,
@@ -207,7 +196,9 @@ class CSTDomainDiscoveryController:
             "schema_version": 2,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "fingerprint": self.identity,
-            "range_algorithm_version": 2,
+            "range_algorithm_version": 3,
+            "engineering_domain": self.engineering_domain.to_dict(),
+            "morris_prior_same_domain": self.morris_prior_same_domain,
             "antenna": self.config["antenna"],
             "frequency": self.config["frequency"],
             "fidelity": self.config["fidelity"],
@@ -584,6 +575,17 @@ class CSTDomainDiscoveryController:
             except (OSError, ValueError):
                 complete = False
         finalize_range_evidence(result, self.parameter_bounds, hf, complete)
+        result.certificate["engineering_domain"] = self.engineering_domain.to_dict()
+        result.certificate["morris_prior_same_domain"] = self.morris_prior_same_domain
+        if not self.morris_prior_same_domain:
+            result.certificate["sensitivity_scope_note"] = "范围发生变化，原 Morris 排名不作为新域的量化先验；在新域重算 DGSM，保留全部候选维度"
+        if self.objective_settings.metric == "worst_s11_db" and not hf.empty:
+            result.certificate["power_floor_assessment"] = s11_power_floor_assessment(
+                float(hf["objective"].min()), self.engineering_domain.reflected_power_tolerance,
+                self.engineering_domain.hf_error_bound_db,
+            )
+        if result.certificate["claim_type"] == "original_domain_retained":
+            result.certificate["range_status"] = "保留有限工程可行范围；尚未收敛/证据不足，不宣称全局最优" if complete else "任务未完成，保留工程范围"
         self._save(result, hf_metrics)
         self.log(
             f"设计域发现完成：{result.certificate['range_status']}（证据等级 {result.certificate['level']}，非概率），"

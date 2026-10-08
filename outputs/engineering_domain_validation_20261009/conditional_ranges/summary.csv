@@ -1,0 +1,6 @@
+case,runs,covered,mean_retained_volume,full_domain_runs,epsilon_optimal_runs
+anisotropic_2d,10,10,0.89375,5,0
+boundary_and_weak_dimension,10,10,0.6625,2,0
+bounded_observation_error,10,10,0.519921875,0,0
+convex_1d,10,10,0.456640625,0,0
+disconnected_basins,10,10,1.0,10,0

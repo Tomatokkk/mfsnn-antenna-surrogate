@@ -1,0 +1,5 @@
+benchmark,expected_dominant,found_top,overlap,passed
+half_wave_dipole,total_length_m,total_length_m,1.0,True
+quarter_wave_monopole,"radiator_length_m,ground_radius_m","radiator_length_m,ground_radius_m",1.0,True
+rectangular_microstrip_patch,"patch_length_mm,epsilon_r","patch_length_mm,epsilon_r",1.0,True
+wideband_cpw_monopole,"Rx,Ry,Gx,Gy","Ry,Gx,Gy,Rx",1.0,True

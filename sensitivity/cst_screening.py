@@ -22,7 +22,7 @@ from shared.config import (
     initialize_workspace,
     parameter_catalog,
 )
-from shared.constraints import evaluate_constraint
+from shared.constraints import evaluate_constraint, design_validator
 from windows_cst_runner.controller import CampaignController
 
 from .morris import (
@@ -166,24 +166,7 @@ class CSTMorrisController:
     def prepare(self, overwrite: bool = False) -> pd.DataFrame:
         if self.manifest_path.exists() and not overwrite:
             return pd.read_csv(self.manifest_path)
-        constraints = list(
-            self.config.get("antenna", {}).get("screening", {}).get("constraints", [])
-        )
-        if (
-            not constraints
-            and self.config.get("antenna", {}).get("name") == PAPER_ANTENNA1_NAME
-        ):
-            # Existing workspaces created before v2.8.0 do not yet contain the
-            # screening section.  Preserve safe CPW envelopes without forcing
-            # users to recreate their workspace recipe.
-            constraints = list(PAPER_ANTENNA1_SCREENING_CONSTRAINTS)
-        validator = None
-        if constraints:
-            fixed = dict(self.config["antenna"].get("fixed", {}))
-
-            def validator(design):
-                values = {**fixed, **self.baseline_parameters, **design}
-                return all(_evaluate_constraint(expression, values) for expression in constraints)
+        validator = design_validator(self.config)
 
         manifest = generate_morris_design(
             self.parameter_bounds, self.settings, validator=validator

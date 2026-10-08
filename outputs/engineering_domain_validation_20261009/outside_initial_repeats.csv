@@ -1,0 +1,21 @@
+case,seed,initial_contains_optimum,range_contains_optimum,best_x,best_regret,range_lower,range_upper,claim
+optimum_outside_initial_range,0,False,True,0.8092786342165691,0.00011494768426212199,0.5859375,0.97265625,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,1,False,True,0.802596389185077,0.00030288566939730205,0.625,0.98046875,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,2,False,True,0.7994688570716707,0.00042152782994348415,0.62890625,0.9765625,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,3,False,True,0.8333954201462016,0.00017943728089326512,0.63671875,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,4,False,True,0.8170354840351894,8.78835490561639e-06,0.65625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,5,False,True,0.7942001130399191,0.0006656341671529495,0.640625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,6,False,True,0.8096872838189596,0.00010635211503069143,0.640625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,7,False,True,0.8328733394867451,0.00016572286954099274,0.62890625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,8,False,True,0.8186190844608411,1.9069277262904238e-06,0.58984375,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,9,False,True,0.8225311867864895,6.406906548099339e-06,0.6875,0.98046875,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,10,False,True,0.829438698171372,8.908902317026105e-05,0.640625,0.98046875,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,11,False,True,0.8145448028695844,2.975917573169388e-05,0.6171875,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,12,False,True,0.7994954254493557,0.00042043757750292787,0.66015625,0.98046875,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,13,False,True,0.8124111420138548,5.7590765533879326e-05,0.66015625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,14,False,True,0.8041130451968618,0.00025239533291695516,0.625,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,15,False,True,0.8310287616105315,0.00012163358266193486,0.6171875,0.98046875,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,16,False,True,0.803249800526871,0.0002805691823896092,0.64453125,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,17,False,True,0.8402050922302665,0.00040824575203357827,0.6484375,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,18,False,True,0.8182343411630444,3.1175511285192737e-06,0.64453125,1.0,conditional K bound over explicitly allowed larger domain
+optimum_outside_initial_range,19,False,True,0.8299109912028052,9.822774662208311e-05,0.6640625,1.0,conditional K bound over explicitly allowed larger domain

@@ -1,0 +1,302 @@
+{
+  "evidence_type": "analytical and deterministic fixture; not CST unless cst_pilot is separately attached",
+  "outside_initial": {
+    "runs": 20,
+    "optima_retained": 20,
+    "mean_best_regret": 0.00018673377475461275,
+    "max_best_regret": 0.0006656341671529495,
+    "mean_range_width": 0.35546875
+  },
+  "saturation": {
+    "physical_power_profile": "exp(-0.2*length)",
+    "hard_upper": 50.0,
+    "power_tolerance": 0.001,
+    "first_verified_power_boundary": 36.0,
+    "remaining_improvement_to_zero": 0.0007465858083766792,
+    "finite_domain_exact_optimum": 50.0,
+    "exact_optimum_excluded_by_practical_cap": true,
+    "scope": "epsilon-engineering design, not exact-optimum enclosure"
+  },
+  "convex_finite_tail": {
+    "candidate_boundary": 44.0,
+    "hard_upper": 50.0,
+    "observed_plateau": true,
+    "auto_cut_allowed": true,
+    "remaining_improvement_bound": 0.000277094329210553,
+    "status": "conditional_tail_bound",
+    "basis": "Analytically convex nonincreasing exp(-0.2 L)",
+    "scope": "single scalar profile; not a multidimensional optimum enclosure"
+  },
+  "delayed_resonance_counterexample": {
+    "candidate_boundary": 20.0,
+    "hard_upper": 50.0,
+    "observed_plateau": true,
+    "auto_cut_allowed": false,
+    "remaining_improvement_bound": null,
+    "status": "empirical_plateau_only",
+    "basis": null,
+    "scope": "single scalar profile; not a multidimensional optimum enclosure"
+  },
+  "slow_non_saturating_counterexample": {
+    "candidate_boundary": 20.0,
+    "hard_upper": 50.0,
+    "observed_plateau": true,
+    "auto_cut_allowed": false,
+    "remaining_improvement_bound": null,
+    "status": "empirical_plateau_only",
+    "basis": null,
+    "scope": "single scalar profile; not a multidimensional optimum enclosure",
+    "power_floor": {
+      "status": "further_improvement_not_excluded",
+      "stop_supported": false,
+      "observed_reflected_fraction": 0.9980019986673331,
+      "conditional_power_regret_bound": 0.9980019986673331,
+      "tolerance": 0.001,
+      "required_worst_db_including_margin": -30.0,
+      "hf_error_bound_db": 0.0,
+      "scope": "absolute incident-power fraction, not S11 dB regret, efficiency or gain"
+    }
+  },
+  "conditional_range_repeats": {
+    "validation_type": "analytic functions with independently bounded gradients; not CST",
+    "runs": 50,
+    "optima_retained": 50,
+    "conditional_assumptions": "Supplied valid normalized-coordinate global K and absolute observation error bound eta",
+    "coverage_probability_claim": null,
+    "full_domain_retained_runs": 17,
+    "epsilon_optimal_runs": 0,
+    "cases": [
+      {
+        "case": "anisotropic_2d",
+        "runs": 10,
+        "covered": 10,
+        "mean_retained_volume": 0.89375,
+        "full_domain_runs": 5,
+        "epsilon_optimal_runs": 0
+      },
+      {
+        "case": "boundary_and_weak_dimension",
+        "runs": 10,
+        "covered": 10,
+        "mean_retained_volume": 0.6625,
+        "full_domain_runs": 2,
+        "epsilon_optimal_runs": 0
+      },
+      {
+        "case": "bounded_observation_error",
+        "runs": 10,
+        "covered": 10,
+        "mean_retained_volume": 0.519921875,
+        "full_domain_runs": 0,
+        "epsilon_optimal_runs": 0
+      },
+      {
+        "case": "convex_1d",
+        "runs": 10,
+        "covered": 10,
+        "mean_retained_volume": 0.456640625,
+        "full_domain_runs": 0,
+        "epsilon_optimal_runs": 0
+      },
+      {
+        "case": "disconnected_basins",
+        "runs": 10,
+        "covered": 10,
+        "mean_retained_volume": 1.0,
+        "full_domain_runs": 10,
+        "epsilon_optimal_runs": 0
+      }
+    ],
+    "warning": "Retaining the optimum is not equivalent to finding it; wide intervals and nonzero gaps are reported explicitly."
+  },
+  "antenna_scaling_benchmarks": [
+    {
+      "benchmark": "half_wave_dipole",
+      "expected_dominant": "total_length_m",
+      "found_top": "total_length_m",
+      "overlap": 1.0,
+      "passed": true
+    },
+    {
+      "benchmark": "quarter_wave_monopole",
+      "expected_dominant": "radiator_length_m,ground_radius_m",
+      "found_top": "radiator_length_m,ground_radius_m",
+      "overlap": 1.0,
+      "passed": true
+    },
+    {
+      "benchmark": "rectangular_microstrip_patch",
+      "expected_dominant": "patch_length_mm,epsilon_r",
+      "found_top": "patch_length_mm,epsilon_r",
+      "overlap": 1.0,
+      "passed": true
+    },
+    {
+      "benchmark": "wideband_cpw_monopole",
+      "expected_dominant": "Rx,Ry,Gx,Gy",
+      "found_top": "Ry,Gx,Gy,Rx",
+      "overlap": 1.0,
+      "passed": true
+    }
+  ],
+  "actual_cst": {
+    "source": "D:\\KJJproject\\ann_cpw_20260927\\results\\engineering_boundary_20261009_v32",
+    "runs": 10,
+    "pairs": 3,
+    "objective_lf_hf_rmse_db": 3.5215298823100563,
+    "cases": [
+      {
+        "fidelity": "lf",
+        "g": 0.15,
+        "worst_s11_db": -0.003889991708485522,
+        "min_s11_db": -0.05366073879590348,
+        "worst_reflected_power_fraction": 0.9991046973308275,
+        "worst_frequency_ghz": 9.7,
+        "mesh_cells": 94500,
+        "elapsed_seconds": 44.669411182403564,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "lf",
+        "g": 0.3,
+        "worst_s11_db": -5.380970116640541,
+        "min_s11_db": -11.375462895656039,
+        "worst_reflected_power_fraction": 0.28966964582908167,
+        "worst_frequency_ghz": 4.85,
+        "mesh_cells": 88200,
+        "elapsed_seconds": 39.662346839904785,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "lf",
+        "g": 0.55,
+        "worst_s11_db": -5.797346273672904,
+        "min_s11_db": -16.068707408388715,
+        "worst_reflected_power_fraction": 0.26318756900556334,
+        "worst_frequency_ghz": 5.2,
+        "mesh_cells": 81900,
+        "elapsed_seconds": 38.12290549278259,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 0.55,
+        "worst_s11_db": -7.128117238512408,
+        "min_s11_db": -16.163989608615463,
+        "worst_reflected_power_fraction": 0.19372616271786036,
+        "worst_frequency_ghz": 5.2,
+        "mesh_cells": 372780,
+        "elapsed_seconds": 64.81015992164612,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 0.15,
+        "worst_s11_db": -5.757111194897241,
+        "min_s11_db": -8.697544104578181,
+        "worst_reflected_power_fraction": 0.26563719185515494,
+        "worst_frequency_ghz": 4.1,
+        "mesh_cells": 389348,
+        "elapsed_seconds": 108.8283839225769,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 0.3,
+        "worst_s11_db": -6.90839034772546,
+        "min_s11_db": -12.441569505643669,
+        "worst_reflected_power_fraction": 0.2037797219037305,
+        "worst_frequency_ghz": 5.05,
+        "mesh_cells": 372780,
+        "elapsed_seconds": 63.42186427116394,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 1.0,
+        "worst_s11_db": -6.485088911313791,
+        "min_s11_db": -27.923425971432327,
+        "worst_reflected_power_fraction": 0.22464207854770832,
+        "worst_frequency_ghz": 10.6,
+        "mesh_cells": 372780,
+        "elapsed_seconds": 64.19203495979309,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 2.0,
+        "worst_s11_db": -5.630705829824285,
+        "min_s11_db": -14.513379707065496,
+        "worst_reflected_power_fraction": 0.27348242174660853,
+        "worst_frequency_ghz": 9.15,
+        "mesh_cells": 372780,
+        "elapsed_seconds": 51.28611779212952,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 4.0,
+        "worst_s11_db": -2.6702990733827625,
+        "min_s11_db": -14.088206823488816,
+        "worst_reflected_power_fraction": 0.5407170856186208,
+        "worst_frequency_ghz": 9.0,
+        "mesh_cells": 372780,
+        "elapsed_seconds": 51.26126003265381,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      },
+      {
+        "fidelity": "hf",
+        "g": 8.7,
+        "worst_s11_db": -1.0059248244096184,
+        "min_s11_db": -32.272583073768104,
+        "worst_reflected_power_fraction": 0.7932453182388371,
+        "worst_frequency_ghz": 6.7,
+        "mesh_cells": 364496,
+        "elapsed_seconds": 51.03406071662903,
+        "target_pass": false,
+        "missing_qtem_warning": true,
+        "native_delta_s": [],
+        "mesh_convergence_certified": false
+      }
+    ],
+    "training_approved": false,
+    "unknown_hf_error_bound": true,
+    "power_floor": {
+      "status": "error_bound_unknown",
+      "stop_supported": false,
+      "observed_reflected_fraction": 0.19372616271786036,
+      "conditional_power_regret_bound": null,
+      "tolerance": 0.001,
+      "required_worst_db_including_margin": -30.0,
+      "hf_error_bound_db": null,
+      "scope": "absolute incident-power fraction, not S11 dB regret, efficiency or gain"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "validation_type": "analytic functions with independently bounded gradients; not CST",
+  "runs": 50,
+  "optima_retained": 50,
+  "conditional_assumptions": "Supplied valid normalized-coordinate global K and absolute observation error bound eta",
+  "coverage_probability_claim": null,
+  "full_domain_retained_runs": 17,
+  "epsilon_optimal_runs": 0,
+  "cases": [
+    {
+      "case": "anisotropic_2d",
+      "runs": 10,
+      "covered": 10,
+      "mean_retained_volume": 0.89375,
+      "full_domain_runs": 5,
+      "epsilon_optimal_runs": 0
+    },
+    {
+      "case": "boundary_and_weak_dimension",
+      "runs": 10,
+      "covered": 10,
+      "mean_retained_volume": 0.6625,
+      "full_domain_runs": 2,
+      "epsilon_optimal_runs": 0
+    },
+    {
+      "case": "bounded_observation_error",
+      "runs": 10,
+      "covered": 10,
+      "mean_retained_volume": 0.519921875,
+      "full_domain_runs": 0,
+      "epsilon_optimal_runs": 0
+    },
+    {
+      "case": "convex_1d",
+      "runs": 10,
+      "covered": 10,
+      "mean_retained_volume": 0.456640625,
+      "full_domain_runs": 0,
+      "epsilon_optimal_runs": 0
+    },
+    {
+      "case": "disconnected_basins",
+      "runs": 10,
+      "covered": 10,
+      "mean_retained_volume": 1.0,
+      "full_domain_runs": 10,
+      "epsilon_optimal_runs": 0
+    }
+  ],
+  "warning": "Retaining the optimum is not equivalent to finding it; wide intervals and nonzero gaps are reported explicitly."
+}
