@@ -13,6 +13,7 @@ import pandas as pd
 from .config import initialize_workspace, variable_bounds, variable_names
 from .constraints import design_validator
 from .sampling import latin_hypercube_sampling
+from .affine_domain import domain_from_config
 
 
 BASE_DATA_COLUMNS = ["design_id", "fidelity"]
@@ -37,6 +38,8 @@ def _campaign_fingerprint(config: Mapping[str, Any]) -> str:
         "frequency": config["frequency"],
         "fidelity": config["fidelity"],
     }
+    if config.get("model_domain"):
+        payload["model_domain"] = config["model_domain"]
     return _stable_id(payload)
 
 
@@ -63,6 +66,8 @@ def _sample_feasible_designs(count, bounds, seed, validator):
 
 
 def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.DataFrame:
+    if config.get("paper_domain_required") and not config.get("model_domain"):
+        raise ValueError("请先完成FGSA降维和性能PCA约束，并采用耦合设计域后再生成正式训练任务")
     """Create deterministic LF/HF/test design tasks and save the manifest."""
     layout = initialize_workspace(config)
     manifest_path = layout["campaign"] / "manifest.csv"
@@ -91,7 +96,13 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
             ("test", "hf", int(counts["test_designs"])),
         )
     ):
-        frame = _sample_feasible_designs(count, bounds, seed + index * 997, validator)
+        domain = domain_from_config(config)
+        if domain is None:
+            frame = _sample_feasible_designs(count, bounds, seed + index * 997, validator)
+        else:
+            physical, _ = domain.sample(count, seed+index*997, validator)
+            frame = pd.DataFrame(physical, columns=domain.names)
+            frame.insert(0, "design_id", range(count))
         for item in frame.to_dict("records"):
             design_id = f"{split}_{fidelity}_{offset + int(item['design_id']):05d}"
             design = {name: float(item[name]) for name in names}
@@ -119,6 +130,8 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
         "design_variables": names,
         "data_columns": data_columns(config),
         "campaign_fingerprint": _campaign_fingerprint(config),
+        "sampling_method": "affine_hit_and_run" if config.get("model_domain") else "feasible_lhs",
+        "model_domain": config.get("model_domain"),
     }
     with (layout["campaign"] / "campaign.json").open("w", encoding="utf-8") as handle:
         json.dump(metadata, handle, indent=2, ensure_ascii=False)

@@ -1,0 +1,40 @@
+{
+  "scope": "Analytic coupled-response dimension-support diagnostics; NOT CST, NOT paper antenna replication",
+  "fixture_joint_directions": 5,
+  "note": "The fixture has five known response directions; nearest-neighbor FGSA need not recover exactly five from 50 samples. Invariant success is not sensitivity-accuracy evidence.",
+  "runs": 42,
+  "invariants_passed": 42,
+  "summaries": [
+    {
+      "original_dimensions": 9,
+      "automatic_runs": 20,
+      "retained_dimension_counts": {
+        "2": 3,
+        "3": 5,
+        "4": 11,
+        "5": 1
+      },
+      "pca_successful_runs": 20,
+      "automatic_invariants_passed": 20,
+      "maximum_inverse_error": 2.6645352591003757e-15,
+      "full_dimension_diagnostic_retained": 9,
+      "full_dimension_diagnostic_passed": true
+    },
+    {
+      "original_dimensions": 15,
+      "automatic_runs": 20,
+      "retained_dimension_counts": {
+        "3": 2,
+        "4": 7,
+        "5": 10,
+        "6": 1
+      },
+      "pca_successful_runs": 20,
+      "automatic_invariants_passed": 20,
+      "maximum_inverse_error": 3.552713678800501e-15,
+      "full_dimension_diagnostic_retained": 15,
+      "full_dimension_diagnostic_passed": true
+    }
+  ],
+  "global_optimum_guaranteed": false
+}

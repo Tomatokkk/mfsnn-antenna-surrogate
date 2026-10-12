@@ -1,0 +1,14 @@
+{
+  "scope": "Analytic coupled response, 50 FGSA + 50 prescreen samples per seed; not CST",
+  "runs": 20,
+  "invariants_passed": 20,
+  "dimension_counts": {
+    "1": 13,
+    "2": 7
+  },
+  "direction_alignment_mean": 0.9326954009314055,
+  "direction_alignment_minimum": 0.7523510871952492,
+  "pca_successful_runs": 20,
+  "global_optimum_guaranteed": false,
+  "warning": "Selected-sample enclosure and valid coordinate mapping do not prove preservation of every unseen optimum."
+}

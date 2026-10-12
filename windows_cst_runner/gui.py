@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from optimization.gui import OptimizationTab
 from sensitivity.gui import SensitivityTab
-from sensitivity.morris_gui import MorrisScreeningTab
+from sensitivity.paper_gui import PaperScreeningTab
 from shared.config import (
     apply_parameter_selection,
     initialize_workspace,
@@ -182,7 +182,7 @@ class CSTCampaignApp(tk.Tk):
 
         self.workflow = WorkflowNavigation(self)
         self.workflow.add_group(
-            "training", "确认筛选后的变量与范围 → LHS 采样并收集 LF/HF/测试数据 → WSL 训练。"
+            "training", "确认变量与设计域 → 域内采样并收集 LF/HF/测试数据 → WSL 训练。"
         )
         parameters = self.workflow.add_page("training", "parameters", "① 确认训练参数")
         simulation = self.workflow.add_page("training", "simulation", "② 采样与 CST 数据")
@@ -209,13 +209,16 @@ class CSTCampaignApp(tk.Tk):
         self.tools_notebook.add(sensitivity, text="高级：模型后敏感度复查")
         self._build_environment_tab(environment)
         self._build_parameters_tab(parameters)
-        self.morris_screening_tab = MorrisScreeningTab(self.workflow.stages["screening"], self)
+        self.morris_screening_tab = self._make_screening_tab(self.workflow.stages["screening"])
         self.sensitivity_tab = SensitivityTab(sensitivity, self)
         self._build_simulation_tab(simulation)
         self._build_fidelity_tab(fidelity)
         self._build_training_tab(training)
         self._build_prediction_tab(prediction)
         self.optimization_tab = OptimizationTab(optimization, self)
+
+    def _make_screening_tab(self, parent):
+        return PaperScreeningTab(parent, self)
 
     def _show_tools(self, page=None):
         if page is not None:
@@ -926,7 +929,10 @@ class CSTCampaignApp(tk.Tk):
                 self.events.put(("training_stage", "正在打包当前 CST 数据…"))
                 package_path = self.controller.package()
             self.events.put(("training_stage", "正在 WSL 中导入数据并训练 MFSNN…"))
-            result = self.wsl_trainer.train(package_path)
+            if self.config_data.get("model_domain"):
+                result = self.wsl_trainer.train(package_path, required_features=("paper_affine_v1",))
+            else:
+                result = self.wsl_trainer.train(package_path)
             predictor = WSLModelPredictor(
                 self.wsl_trainer.settings.distribution,
                 self.wsl_trainer.settings.project_dir,

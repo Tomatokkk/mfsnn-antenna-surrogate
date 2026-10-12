@@ -177,10 +177,14 @@ class WSLTrainer:
                 return result
         raise RuntimeError("训练环境检查没有返回可识别的结果")
 
-    def train(self, package_path: Path) -> WSLTrainingResult:
+    def train(self, package_path: Path, required_features=()) -> WSLTrainingResult:
         package = Path(package_path).expanduser().resolve()
         if not package.is_file():
             raise FileNotFoundError(f"训练数据包不存在：{package}")
+        if required_features:
+            supported = self.check_environment().get("features", [])
+            if not set(required_features).issubset(supported):
+                raise RuntimeError("WSL训练端不支持耦合降维域，请先更新Linux项目到本次版本；不会按独立参数域错误训练")
         linux_package = windows_to_wsl_path(package)
         workspace = self.settings.workspace.rstrip("/")
         config_path = f"{workspace}/configs/active_experiment.json"

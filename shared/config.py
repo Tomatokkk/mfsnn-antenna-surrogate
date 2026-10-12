@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Union
 
 
-SUPPORTED_CONFIG_SCHEMA_VERSION = 2
+SUPPORTED_CONFIG_SCHEMA_VERSION = 3
 SUPPORTED_RECIPE_SCHEMA_VERSION = 2
 PAPER_ANTENNA1_NAME = "paper_2024_antenna1_wideband_monopole"
 PAPER_ANTENNA1_PHYSICS_REVISION = 2
@@ -502,6 +502,11 @@ def validate_config(config: Mapping[str, Any]) -> None:
         bounds = spec["bounds"]
         if float(bounds[0]) >= float(bounds[1]):
             raise ValueError(f"Invalid bounds for {name}: {bounds}")
+    if config.get("model_domain"):
+        if version < 3:
+            raise ValueError("含耦合降维域的实验配置必须使用schema_version=3，防止旧版本独立采样")
+        from .affine_domain import domain_from_config
+        domain_from_config(config)
     geometry = antenna.get("geometry")
     if geometry is not None:
         if not isinstance(geometry.get("operations"), list) or not geometry["operations"]:

@@ -111,6 +111,7 @@ def inspect_model_checkpoint(checkpoint_path: Union[str, Path]) -> dict:
         "validation_rmse": metrics.get("rmse"),
         "validation_mae": metrics.get("mae"),
         "training_summary": training_summary,
+        "model_domain": checkpoint.get("model_domain"),
     }
 
 
@@ -185,6 +186,12 @@ def train_campaign(config: Mapping) -> dict:
     _validate_frame(lf_frame, "LF", input_columns)
     _validate_frame(hf_frame, "HF", input_columns)
     _validate_frame(test_frame, "test", input_columns)
+    if config.get("model_domain"):
+        from shared.affine_domain import domain_from_config
+        domain = domain_from_config(config)
+        for label, frame in (("LF", lf_frame), ("HF", hf_frame), ("test", test_frame)):
+            if not domain.contains(frame[domain.names].to_numpy(float)).all():
+                raise ValueError(f"{label} 数据包含耦合域以外的结构，不能混入该降维模型")
     _validate_design_count(lf_frame, "LF", config["sampling"]["lf_designs"])
     _validate_design_count(hf_frame, "HF", config["sampling"]["hf_designs"])
     _validate_design_count(test_frame, "test", config["sampling"]["test_designs"])
@@ -277,6 +284,7 @@ def train_campaign(config: Mapping) -> dict:
     plot_training_history(lf_result, hf_result, output_dir / "training_history.png")
 
     checkpoint = {
+        "model_domain": config.get("model_domain"),
         "model_state_dict": model.state_dict(),
         "input_scaler": x_scaler.state_dict(),
         "lf_target_scaler": lf_y_scaler.state_dict(),
@@ -354,6 +362,10 @@ def predict_curve(
                 missing, extra
             )
         )
+    if checkpoint.get("model_domain"):
+        from shared.affine_domain import AffineDomain
+        domain = AffineDomain.from_dict(checkpoint["model_domain"])
+        domain.encode([float(parameters[name]) for name in domain.names])
     bounds = checkpoint.get("antenna", {}).get("variables", {})
     for name in design_columns:
         supplied = bounds.get(name)

@@ -27,6 +27,12 @@ class IsolatedApp(CSTCampaignApp):
     def _write_settings(self, config_path, workspace):
         self.saved_settings = (str(config_path), str(workspace))
 
+    def _make_screening_tab(self, parent):
+        # Retain explicit regression coverage for the old front end. New
+        # production paper pages are tested independently, not renamed Morris.
+        from sensitivity.morris_gui import MorrisScreeningTab
+        return MorrisScreeningTab(parent, self)
+
 
 class TestWorkflowGUI(unittest.TestCase):
     def setUp(self):

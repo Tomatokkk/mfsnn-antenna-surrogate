@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "project": {"name": "cpw_paper_fgsa_pca", "workspace": "", "seed": 42},
+  "cst": {"install_dir": "D:\\cst2025", "keep_projects": true, "visible": true},
+  "antenna": {"recipe": "antennas/paper_2024_antenna1_wideband_monopole.json"},
+  "frequency": {"start_ghz": 3.1, "stop_ghz": 10.6, "export_points": 201, "training_points": 50},
+  "sampling": {"lf_designs": 80, "hf_designs": 24, "test_designs": 20},
+  "paper_domain_required": true,
+  "paper_domain": {
+    "fgsa_samples": 50,
+    "prescreen_samples": 50,
+    "threshold": 0.9,
+    "fidelity": "hf",
+    "scaling": "bounds",
+    "response_mode": "s11_db",
+    "start_ghz": 3.1,
+    "stop_ghz": 10.6,
+    "response_points": 101,
+    "target_s11_db": -10.0,
+    "quality_selection": "threshold",
+    "quality_fraction": 0.3,
+    "pca_padding": 0.0,
+    "seed": 42
+  },
+  "transfer": {"mode": "none"}
+}

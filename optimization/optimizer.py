@@ -122,6 +122,13 @@ class AntennaOptimizer:
         self.design_validator = design_validator
         self.warnings = settings.validate(surrogate.metadata)
         self.parameter_names = list(settings.parameter_bounds)
+        self.affine_domain = None
+        if surrogate.metadata.get("model_domain"):
+            from shared.affine_domain import AffineDomain
+            self.affine_domain = AffineDomain.from_dict(surrogate.metadata["model_domain"])
+            if set(self.parameter_names) != set(self.affine_domain.names):
+                raise ValueError("耦合降维模型请保留全部原始参数；PSO会自动在联合坐标中搜索")
+            self.affine_domain.encode([settings.baseline_parameters[name] for name in self.affine_domain.names])
         self.objective = S11Objective(settings.objective)
         self.frequencies = np.linspace(
             float(settings.objective.start_ghz),
@@ -139,6 +146,8 @@ class AntennaOptimizer:
         started = time.perf_counter()
         if self.design_validator and not self.design_validator(parameters):
             raise ValueError("设计违反天线几何约束，请先修改固定值或代表参数")
+        if self.affine_domain is not None:
+            self.affine_domain.encode([parameters[name] for name in self.affine_domain.names])
         self._model_batch_requests += 1
         self._design_curves_predicted += 1
         try:
@@ -157,6 +166,9 @@ class AntennaOptimizer:
 
     def _parameters(self, position) -> Dict[str, float]:
         values = {name: float(value) for name, value in self.settings.baseline_parameters.items()}
+        if self.affine_domain is not None:
+            values.update(self.affine_domain.parameter_dict(position))
+            return values
         values.update(
             {name: float(value) for name, value in zip(self.parameter_names, position)}
         )
@@ -192,7 +204,10 @@ class AntennaOptimizer:
         def evaluate(positions):
             designs = [self._parameters(position) for position in positions]
             valid_indices = [index for index, design in enumerate(designs)
-                             if self.design_validator is None or self.design_validator(design)]
+                             if (self.design_validator is None or self.design_validator(design))
+                             and (self.affine_domain is None or (
+                                 self.affine_domain.contains([design[name] for name in self.affine_domain.names])
+                                 and all(low <= design[name] <= high for name, (low, high) in self.settings.parameter_bounds.items())))]
             self._invalid_geometry_candidates += len(designs) - len(valid_indices)
             fitness = np.full(len(designs), np.inf)
             if not valid_indices:
@@ -221,12 +236,19 @@ class AntennaOptimizer:
                 progress_callback(state, candidate)
 
         bounds = np.asarray([self.settings.parameter_bounds[name] for name in self.parameter_names])
+        initial_positions = None
+        if self.affine_domain is not None:
+            bounds = self.affine_domain.latent_bounds
+            _, initial_positions = self.affine_domain.sample(self.settings.pso.population_size,
+                self.settings.pso.random_seed, self.design_validator, stop_event,
+                extra_limits=self.settings.parameter_bounds)
         pso = ParticleSwarmOptimizer(bounds, self.settings.pso)
         pso_result = pso.run(
             evaluate,
             progress_callback=on_iteration,
             pause_event=pause_event,
             stop_event=stop_event,
+            initial_positions=initial_positions,
         )
         best_parameters = self._parameters(pso_result.best_position)
         best_key = Candidate(best_parameters, 0.0, 0.0).key()

@@ -36,6 +36,10 @@ def validate_model_parameters(metadata: Mapping, parameters: Mapping[str, float]
                 f"{name}={value:g} 超出模型训练范围 [{float(limits[0]):g}, {float(limits[1]):g}]，禁止外推预测"
             )
         normalized[name] = value
+    if metadata.get("model_domain"):
+        from shared.affine_domain import AffineDomain
+        domain = AffineDomain.from_dict(metadata["model_domain"])
+        domain.encode([normalized[name] for name in domain.names])
     return normalized
 
 
@@ -46,6 +50,11 @@ def validate_model_config(metadata: Mapping, config: Mapping) -> None:
         raise ValueError(
             f"当前论文参数与模型不兼容；模型需要 {model_names}，当前选择 {active_names}"
         )
+    if metadata.get("model_domain") or config.get("model_domain"):
+        from shared.affine_domain import AffineDomain
+        model_domain, configured = metadata.get("model_domain"), config.get("model_domain")
+        if not model_domain or not configured or AffineDomain.from_dict(model_domain).to_dict()["domain_id"] != AffineDomain.from_dict(configured).to_dict()["domain_id"]:
+            raise ValueError("当前耦合设计域与模型不兼容，请加载该模型对应的实验配置")
     expected_fingerprint = metadata.get("antenna_fingerprint")
     if expected_fingerprint and expected_fingerprint != _fingerprint(config["antenna"]):
         raise ValueError("当前天线几何或固定参数与训练模型不同，不能使用该模型")

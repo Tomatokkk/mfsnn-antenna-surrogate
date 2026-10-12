@@ -85,12 +85,15 @@ class ParticleSwarmOptimizer:
         progress_callback: Optional[Callable[[PSOIteration], None]] = None,
         pause_event: Optional[threading.Event] = None,
         stop_event: Optional[threading.Event] = None,
+        initial_positions: Optional[np.ndarray] = None,
     ) -> PSOResult:
         lower, upper = self.bounds[:, 0], self.bounds[:, 1]
         span = upper - lower
         rng = np.random.default_rng(int(self.config.random_seed))
         population = int(self.config.population_size)
-        positions = rng.uniform(lower, upper, size=(population, len(lower)))
+        positions = rng.uniform(lower, upper, size=(population, len(lower))) if initial_positions is None else np.asarray(initial_positions, dtype=float).copy()
+        if positions.shape != (population, len(lower)) or not np.isfinite(positions).all() or np.any(positions < lower-1e-9) or np.any(positions > upper+1e-9):
+            raise ValueError("Invalid supplied PSO initial population")
         velocities = rng.uniform(-0.1 * span, 0.1 * span, size=positions.shape)
         personal_best = positions.copy()
         personal_fitness = np.full(population, np.inf, dtype=float)

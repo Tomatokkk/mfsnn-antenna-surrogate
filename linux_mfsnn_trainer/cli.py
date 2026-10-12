@@ -104,6 +104,8 @@ def main(argv=None):
                     "torch_version": torch.__version__,
                     "cuda_available": torch.cuda.is_available(),
                     "device": "cuda" if torch.cuda.is_available() else "cpu",
+                    "config_schema_version": 3,
+                    "features": ["paper_affine_v1"],
                 },
                 ensure_ascii=False,
             )

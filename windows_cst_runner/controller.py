@@ -549,7 +549,14 @@ class CampaignController:
             if self.stop_requested:
                 break
             result_file = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
-            if resume and result_file.exists():
+            reusable = result_file.exists()
+            previous_status = result_file.parent / "status.json"
+            if reusable and previous_status.exists():
+                try:
+                    reusable = json.loads(previous_status.read_text(encoding="utf-8")).get("status") == "completed"
+                except (OSError, ValueError):
+                    reusable = False
+            if resume and reusable:
                 manifest.at[index, "status"] = "completed"
                 self.log_callback(f"跳过已完成筛选任务：{task['design_id']}")
             else:

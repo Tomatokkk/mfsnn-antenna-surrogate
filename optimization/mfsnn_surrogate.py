@@ -33,7 +33,12 @@ class MFSNNSurrogate(SurrogateInterface):
         extra = [name for name in parameters if name not in expected]
         if missing or extra:
             raise ValueError(f"Model parameters mismatch; missing={missing}, extra={extra}")
-        return {name: float(parameters[name]) for name in expected}
+        values = {name: float(parameters[name]) for name in expected}
+        if self._metadata.get("model_domain"):
+            from shared.affine_domain import AffineDomain
+            domain = AffineDomain.from_dict(self._metadata["model_domain"])
+            domain.encode([values[name] for name in domain.names])
+        return values
 
     def predict_s11(self, parameters: Mapping[str, float], frequencies):
         return self.predict_batch([parameters], frequencies)[0]
