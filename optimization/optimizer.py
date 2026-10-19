@@ -185,8 +185,10 @@ class AntennaOptimizer:
             response=response,
             evaluation_index=self._evaluation_index,
         )
+        in_search_bounds = all(low <= parameters[name] <= high
+                               for name, (low, high) in self.settings.parameter_bounds.items())
         previous = self._archive.get(candidate.key())
-        if previous is None or candidate.fitness < previous.fitness:
+        if in_search_bounds and (previous is None or candidate.fitness < previous.fitness):
             self._archive[candidate.key()] = candidate
         return candidate
 
@@ -242,6 +244,17 @@ class AntennaOptimizer:
             _, initial_positions = self.affine_domain.sample(self.settings.pso.population_size,
                 self.settings.pso.random_seed, self.design_validator, stop_event,
                 extra_limits=self.settings.parameter_bounds)
+        baseline_in_bounds = all(low <= self.settings.baseline_parameters[name] <= high
+                                 for name, (low, high) in self.settings.parameter_bounds.items())
+        if baseline_in_bounds:
+            if initial_positions is None:
+                rng = np.random.default_rng(int(self.settings.pso.random_seed))
+                initial_positions = rng.uniform(bounds[:, 0], bounds[:, 1],
+                    size=(int(self.settings.pso.population_size), len(bounds)))
+            initial_positions[0] = (self.affine_domain.encode(
+                [self.settings.baseline_parameters[name] for name in self.affine_domain.names])
+                if self.affine_domain is not None else
+                [self.settings.baseline_parameters[name] for name in self.parameter_names])
         pso = ParticleSwarmOptimizer(bounds, self.settings.pso)
         pso_result = pso.run(
             evaluate,

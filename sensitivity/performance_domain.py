@@ -16,7 +16,7 @@ class PerformanceDomainResult:
     report: dict
 
 
-def confine_domain(reduced, physical, scores, target=-10., selection="threshold", fraction=.3, padding=0.):
+def confine_domain(reduced, physical, scores, target=-10., selection="threshold", fraction=.3, padding=0., protected=None):
     x, scores = np.asarray(physical, dtype=float), np.asarray(scores, dtype=float)
     if x.ndim != 2 or x.shape[1] != len(reduced.names) or scores.shape != (len(x),) or len(x) < 2:
         raise ValueError("Performance screening needs matching designs and scalar scores")
@@ -31,15 +31,25 @@ def confine_domain(reduced, physical, scores, target=-10., selection="threshold"
         selected[np.argsort(scores)[:max(1, int(np.ceil(len(x)*fraction)))]] = True
     else:
         raise ValueError("Quality selection must be threshold or top_fraction")
+    quality_selected = selected.copy()
+    protected = np.zeros(len(x), dtype=bool) if protected is None else np.asarray(protected, dtype=bool)
+    if protected.shape != (len(x),):
+        raise ValueError("Protected observation mask must match the screening designs")
+    selected |= protected
     frame = pd.DataFrame(x, columns=reduced.names)
     frame["objective"], frame["target_passed"], frame["selected"] = scores, passed, selected
+    frame["selected_by_quality"], frame["protected"] = quality_selected, protected
     report = {"target": float(target), "selection": selection, "sample_count": len(x),
               "target_passed_count": int(passed.sum()), "selected_count": int(selected.sum()),
               "dimensions": reduced.dimensions, "confinement_applied": False,
-              "global_optimum_guaranteed": False, "quality_is_target_feasible": bool(selection == "threshold" and selected.any())}
+              "quality_selected_count": int(quality_selected.sum()), "protected_count": int(protected.sum()),
+              "global_optimum_guaranteed": False,
+              "quality_is_target_feasible": bool(selected.any() and passed[selected].all())}
     chosen = coordinates[selected]
     reason = None
-    if len(chosen) < reduced.dimensions+1:
+    if not quality_selected.any():
+        reason = "no_target_samples"
+    elif len(chosen) < reduced.dimensions+1:
         reason = "no_target_samples" if not selected.any() else "too_few_quality_samples"
     elif np.linalg.matrix_rank(chosen-chosen.mean(axis=0)) < reduced.dimensions:
         reason = "quality_samples_rank_deficient"

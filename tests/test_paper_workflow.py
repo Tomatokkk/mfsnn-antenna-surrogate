@@ -22,6 +22,7 @@ from optimization.candidate import build_s11_response
 from optimization.optimizer import AntennaOptimizer, OptimizationSettings
 from optimization.objective import S11ObjectiveConfig
 from optimization.pso import PSOConfig
+from optimization.controller import OptimizationController
 from windows_cst_runner.wsl_predictor import validate_model_parameters
 from windows_cst_runner.gui import CSTCampaignApp
 
@@ -42,6 +43,21 @@ class TestPaperController(unittest.TestCase):
         baseline = {name: float(spec["value"]) for name, spec in parameter_catalog(config).items()}
         return config, baseline
 
+    def test_complete_external_anchors_enter_new_physics_sampling_without_projection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, baseline = self.config(directory)
+            bounds = {'Rx': (5., 15.5), 'Ry': (5., 12.)}
+            settings = PaperDomainSettings(fgsa_samples=12, prescreen_samples=12, target_s11_db=-30.)
+            anchors = [{'Rx': 7., 'Ry': 8.}, {'Rx': 10., 'Ry': 9.}]
+            ordinary = PaperDomainController(config, bounds, baseline, settings)
+            protected = PaperDomainController(config, bounds, baseline, settings, protected_designs=anchors)
+            self.assertNotEqual(ordinary.fgsa_data_id, protected.fgsa_data_id)
+            manifest = protected.prepare_fgsa()
+            self.assertEqual(len(manifest), 12)
+            np.testing.assert_array_equal(manifest[list(bounds)].iloc[:2].to_numpy(), [[7., 8.], [10., 9.]])
+            with self.assertRaisesRegex(ValueError, '全部实体'):
+                PaperDomainController(config, bounds, baseline, settings, protected_designs=[{'Rx': 7.}])
+
     def test_two_stages_cache_and_formal_sampling(self):
         with tempfile.TemporaryDirectory() as directory:
             config, baseline = self.config(directory)
@@ -58,6 +74,8 @@ class TestPaperController(unittest.TestCase):
                         f = np.linspace(3.1, 10.6, 51)
                         r = fake_curves(task, f)
                         pd.DataFrame({"frequency": f, "ReS11": r["re_s11"], "ImS11": r["im_s11"]}).to_csv(job/"s11.csv", index=False)
+                        (job/"job.json").write_text(json.dumps(campaign._job(task)), encoding="utf-8")
+                        (job/"status.json").write_text(json.dumps({"status": "completed"}), encoding="utf-8")
                     updated.loc[index, "status"] = "completed"
                 updated.to_csv(path, index=False)
                 return updated
@@ -109,6 +127,24 @@ class TestPaperController(unittest.TestCase):
                 controller.prepare_prescreen()
             self.assertFalse((controller.output_dir/"model_domain.json").exists())
 
+    def test_quality_screening_keeps_native_peak_between_fgsa_feature_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, baseline = self.config(directory)
+            controller = PaperDomainController(config, {"Rx": (5., 15.5)}, baseline,
+                PaperDomainSettings(fgsa_samples=6, response_points=3))
+            manifest = controller.prepare_fgsa()
+            for task in manifest.to_dict("records"):
+                job = Path(directory)/"cst/jobs"/task["task_id"]
+                job.mkdir(parents=True)
+                pd.DataFrame({"frequency": [3.1, 4.999, 5., 5.001, 6.85, 10.6],
+                              "ReS11": [.1, .1, .8, .1, .1, .1],
+                              "ImS11": [0.]*6}).to_csv(job/"s11.csv", index=False)
+                (job/"job.json").write_text(json.dumps(controller.campaign._job(task)), encoding="utf-8")
+                (job/"status.json").write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+            _, features, scores = controller._load("fgsa", 6)
+            np.testing.assert_allclose(features, -20.)
+            np.testing.assert_allclose(scores, 20*np.log10(.8))
+
 
 class CoupledSurrogate(SurrogateInterface):
     def __init__(self, domain):
@@ -147,6 +183,26 @@ class TestCoupledModelCompatibility(unittest.TestCase):
         self.assertTrue(domain.contains([result.best.parameters[name] for name in domain.names]))
         self.assertLess(result.best.worst_s11_db, -19.)
         self.assertTrue(domain.contains([[p[name] for name in domain.names] for p in surrogate.seen]).all())
+
+    def test_saved_pso_history_decodes_latent_coordinates_to_real_dimensions(self):
+        domain = self.domain()
+        surrogate = CoupledSurrogate(domain)
+        settings = OptimizationSettings(parameter_bounds=dict(zip(domain.names, domain.physical_bounds.tolist())),
+            baseline_parameters=domain.parameter_dict(domain.anchor),
+            pso=PSOConfig(population_size=6, iterations=4))
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            config["antenna"]["variables"] = dict(zip(domain.names, domain.physical_bounds.tolist()))
+            config["antenna"]["name"] = "analytic_history_fixture"
+            config["antenna"]["screening"] = {"constraints": []}
+            controller = OptimizationController(config, surrogate, settings)
+            controller.run()
+            history = pd.read_csv(controller.output_dir/"pso_history.csv")
+            actual = history[domain.names].to_numpy(float)
+            self.assertTrue(domain.contains(actual).all())
+            latent = history[[f"latent_z{i+1}" for i in range(domain.dimensions)]].to_numpy(float)
+            np.testing.assert_allclose(domain.decode(latent), actual)
 
     def test_independently_legal_parameters_are_rejected_off_plane(self):
         domain = self.domain()
@@ -189,7 +245,10 @@ class TestCoupledModelCompatibility(unittest.TestCase):
                     pd.concat(frames).to_csv(layout["datasets"]/filename, index=False)
                 train_campaign(config)
                 path = layout["training"]/"mfsnn_model.pt"
-                self.assertEqual(inspect_model_checkpoint(path)["model_domain"]["domain_id"], domain.to_dict()["domain_id"])
+                metadata = inspect_model_checkpoint(path)
+                self.assertEqual(metadata["model_domain"]["domain_id"], domain.to_dict()["domain_id"])
+                self.assertEqual(metadata["fidelity"], config["fidelity"])
+                self.assertTrue(all(len(value) == 64 for value in metadata["dataset_versions"].values()))
                 model = MFSNNSurrogate(path)
                 self.assertEqual(len(model.predict_s11(baseline, f)["s11_db"]), 21)
                 with self.assertRaisesRegex(ValueError, "耦合"):

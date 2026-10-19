@@ -22,6 +22,8 @@ class S11ObjectiveConfig:
     penalty_alpha: float = 0.01
 
     def validate(self) -> None:
+        if not np.isfinite([self.start_ghz, self.stop_ghz, self.target_s11_db, self.penalty_alpha]).all():
+            raise ValueError("S11 objective settings must be finite")
         if not float(self.start_ghz) < float(self.stop_ghz):
             raise ValueError("Optimization start frequency must be lower than stop frequency")
         if self.mode not in SUPPORTED_MODES:
@@ -46,6 +48,12 @@ class S11Objective:
     def evaluate(self, response: Mapping) -> ObjectiveEvaluation:
         frequency = np.asarray(response["frequency"], dtype=float)
         s11_db = np.asarray(response["s11_db"], dtype=float)
+        if (frequency.ndim != 1 or s11_db.shape != frequency.shape or len(frequency) < 2
+                or not np.isfinite(frequency).all() or not np.isfinite(s11_db).all()
+                or np.any(np.diff(frequency) <= 0)
+                or frequency[0] > self.config.start_ghz+1e-9
+                or frequency[-1] < self.config.stop_ghz-1e-9):
+            return ObjectiveEvaluation(float("inf"), float("inf"), float("inf"), 0)
         mask = (
             np.isfinite(frequency)
             & np.isfinite(s11_db)
@@ -54,7 +62,13 @@ class S11Objective:
         )
         if not np.any(mask):
             return ObjectiveEvaluation(float("inf"), float("inf"), float("inf"), 0)
-        band_values = s11_db[mask]
+        band_values = np.r_[s11_db[mask], np.interp(
+            [self.config.start_ghz, self.config.stop_ghz], frequency, s11_db)]
+        # Include missing band endpoints without double-counting those already
+        # present in the curve's threshold penalty.
+        band_frequency = np.r_[frequency[mask], self.config.start_ghz, self.config.stop_ghz]
+        _, unique_indices = np.unique(np.round(band_frequency, 10), return_index=True)
+        band_values = band_values[unique_indices]
         worst = float(np.max(band_values))
         excess = np.maximum(band_values - float(self.config.target_s11_db), 0.0)
         penalty = float(np.sum(excess**2))
@@ -64,4 +78,4 @@ class S11Objective:
             fitness = worst + float(self.config.penalty_alpha) * penalty
         if not np.isfinite(fitness):
             fitness = float("inf")
-        return ObjectiveEvaluation(fitness, worst, penalty, int(mask.sum()))
+        return ObjectiveEvaluation(fitness, worst, penalty, len(band_values))

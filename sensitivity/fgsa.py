@@ -26,23 +26,45 @@ class FGSAResult:
     informative: bool
     scaling: str
 
-    def space(self, dimensions=None):
+    def space(self, dimensions=None, protected_points=None):
         d = self.retained if dimensions is None else int(dimensions)
         if not 1 <= d <= len(self.names):
             raise ValueError("Invalid retained dimension")
         scale = np.diff(self.bounds, axis=1).ravel()
         origin = self.bounds.mean(axis=1)
-        mapping = self.basis[:, :d].copy()
-        if self.scaling == "bounds":
-            mapping *= scale[:, None]
+        metric_scale = scale if self.scaling == "bounds" else np.ones(len(scale))
+        basis = self.basis[:, :d].copy()
+        if protected_points is not None:
+            points = np.asarray(protected_points, dtype=float)
+            if points.ndim != 2 or points.shape[1] != len(self.names) or not np.isfinite(points).all():
+                raise ValueError("Invalid protected FGSA observations")
+            if np.any(points < self.bounds[:, 0]-1e-9*scale) or np.any(points > self.bounds[:, 1]+1e-9*scale):
+                raise ValueError("Protected observations exceed original bounds")
+            if len(points):
+                offsets = (points-origin)/metric_scale
+                residual = offsets-(offsets @ basis) @ basis.T
+                _, singular, vt = np.linalg.svd(residual, full_matrices=False)
+                rank = min(len(self.names)-d, int(np.count_nonzero(singular > 1e-10)))
+                if rank:
+                    extra = vt[:rank].T
+                    # Remove roundoff in the residual SVD before extending the
+                    # original FGSA directions. Never project an observed design.
+                    extra -= basis @ (basis.T @ extra)
+                    extra, _ = np.linalg.qr(extra, mode="reduced")
+                    basis = np.column_stack((basis, extra))
+        mapping = metric_scale[:, None]*basis
+        d = mapping.shape[1]
         # Coordinate projection bounds enclose the intersection, not a claim
         # that the whole coordinate box is feasible.
         normalized = mapping/scale[:, None]
         half = .5*np.sum(np.abs(np.linalg.pinv(normalized)), axis=1)
         lhs = np.vstack((mapping, -mapping))
         rhs = np.r_[self.bounds[:, 1]-origin, origin-self.bounds[:, 0]]
-        return AffineDomain(self.names, self.bounds, origin, mapping,
-                            np.column_stack((-half, half)), lhs, rhs, np.zeros(d))
+        space = AffineDomain(self.names, self.bounds, origin, mapping,
+                             np.column_stack((-half, half)), lhs, rhs, np.zeros(d))
+        if protected_points is not None and not space.contains(points).all():
+            raise RuntimeError("Extended FGSA plane lost a protected observation")
+        return space
 
 
 def analyze_fgsa(designs, responses, bounds, threshold=.9, scaling="bounds"):

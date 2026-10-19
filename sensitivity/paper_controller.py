@@ -14,6 +14,8 @@ import pandas as pd
 from shared.affine_domain import AffineDomain
 from shared.config import initialize_workspace
 from shared.constraints import design_validator
+from shared.campaign import completed_job_status
+from shared.em_validation import band_curve
 from windows_cst_runner.controller import CampaignController
 from optimization.candidate import build_s11_response
 from .cst_screening import build_screening_config
@@ -61,8 +63,10 @@ def _digest(value):
 
 
 class PaperDomainController:
-    def __init__(self, config, bounds, baseline, settings, event_callback=None):
+    def __init__(self, config, bounds, baseline, settings, event_callback=None, protected_designs=None):
         settings.validate(bounds)
+        if 'port_air_margin_factor' in bounds:
+            raise ValueError('port_air_margin_factor属于端口数值设置，请校准后固定，不纳入实体FGSA设计变量')
         self.bounds = {name: tuple(map(float, limits)) for name, limits in bounds.items()}
         self.names = list(bounds)
         self.baseline = dict(baseline)
@@ -79,12 +83,27 @@ class PaperDomainController:
         self.config = build_screening_config(source, self.bounds, baseline, objective)
         self.layout = initialize_workspace(self.config)
         self.validator = design_validator(self.config)
-        self.identity = _digest({"algorithm": "nearest_fgsa_pca_v1", "settings": asdict(settings),
+        self.external_anchors = []
+        for supplied in protected_designs or []:
+            if set(supplied) != set(self.names):
+                raise ValueError("受保护设计必须包含全部实体设计变量，不能只复制少数参数")
+            point = {name: float(supplied[name]) for name in self.names}
+            if not all(np.isfinite(point[name]) and low <= point[name] <= high
+                       for name, (low, high) in self.bounds.items()) or (self.validator and not self.validator(point)):
+                raise ValueError("受保护设计超出当前物理范围或违反几何约束")
+            if point not in self.external_anchors:
+                self.external_anchors.append(point)
+        if len(self.external_anchors) >= settings.fgsa_samples:
+            raise ValueError("受保护设计数量必须小于FGSA样本预算")
+        anchor_identity = {"external_protected_designs": self.external_anchors} if self.external_anchors else {}
+        self.identity = _digest({"algorithm": "nearest_fgsa_pca_v2_protected", "settings": asdict(settings),
+                                 **anchor_identity,
                                  "bounds": self.bounds, "baseline": baseline,
                                  "antenna": self.config["antenna"], "frequency": self.config["frequency"],
                                  "mesh": self.config["fidelity"][settings.fidelity]})
         root = self.layout["sensitivity"]
         self.fgsa_data_id = _digest({"algorithm": "nearest_fgsa_data_v1", "samples": settings.fgsa_samples,
+            **anchor_identity,
             "seed": settings.seed, "fidelity": settings.fidelity, "bounds": self.bounds,
             "antenna": self.config["antenna"], "frequency": self.config["frequency"],
             "mesh": self.config["fidelity"][settings.fidelity]})
@@ -110,12 +129,14 @@ class PaperDomainController:
             pointer.write_text(json.dumps({"fingerprint": self.identity, "output_dir": str(path)}, indent=2), encoding="utf-8")
         self.output_dir = path
         self.fgsa = None
+        self.protected_observations = None
         self.result = None
         self.campaign = CampaignController(self.config, progress_callback=lambda message, current, total: self.callback(
             "progress", {"message": message, "current": current, "total": total}), log_callback=self.log)
-        (path / "config.json").write_text(json.dumps({"schema_version": 1, "algorithm": "nearest_fgsa_pca_v1",
+        (path / "config.json").write_text(json.dumps({"schema_version": 1, "algorithm": "nearest_fgsa_pca_v2_protected",
             "fingerprint": self.identity, "settings": asdict(settings), "bounds": self.bounds,
             "baseline": baseline, "antenna": self.config["antenna"], "frequency": self.config["frequency"],
+            **anchor_identity,
             "mesh": self.config["fidelity"][settings.fidelity]}, indent=2), encoding="utf-8")
 
     def log(self, message):
@@ -146,6 +167,10 @@ class PaperDomainController:
             manifest = pd.read_csv(path)
         else:
             points = generate_exploration_design(self.bounds, self.settings.fgsa_samples, self.settings.seed, self.validator)
+            for index, point in enumerate(self.external_anchors):
+                points.loc[index, self.names] = [point[name] for name in self.names]
+            if points[self.names].duplicated().any():
+                raise ValueError("FGSA初始设计重复，请更换种子；不重复计算或投影受保护设计")
             manifest = self._tasks(points[self.names].to_numpy(), "fgsa")
             manifest.to_csv(path, index=False)
         self.callback("prepared", {"phase": "fgsa", "count": len(manifest), "output_dir": str(self.output_dir)})
@@ -173,9 +198,8 @@ class PaperDomainController:
             path = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
             if not path.exists():
                 raise FileNotFoundError(f"{phase} 数据未完成：{task['design_id']}，请继续仿真")
-            status_path = path.parent / "status.json"
-            if status_path.exists() and json.loads(status_path.read_text(encoding="utf-8")).get("status") != "completed":
-                raise ValueError("CST任务状态未完成，不能用残留曲线分析，请续跑或检查日志")
+            if completed_job_status(self.config, task) is None:
+                raise ValueError("CST任务完成状态或物理/网格版本不匹配，不能用残留曲线分析，请续跑或检查日志")
             frame = pd.read_csv(path).sort_values("frequency")
             f = frame.frequency.to_numpy(float)
             re, im = frame.ReS11.to_numpy(float), frame.ImS11.to_numpy(float)
@@ -189,13 +213,26 @@ class PaperDomainController:
             response = build_s11_response(frequency, np.interp(frequency, f, re), np.interp(frequency, f, im))
             features.append(response["s11_db"] if self.settings.response_mode == "s11_db" else
                             np.r_[response["re_s11"], response["im_s11"]])
-            scores.append(float(response["s11_db"].max()))
+            # FGSA features may be resampled, but quality screening must retain
+            # every original HF peak and both optimization band endpoints.
+            _, native_band = band_curve(f, re+1j*im,
+                                        (self.settings.start_ghz, self.settings.stop_ghz))
+            scores.append(float(20*np.log10(np.maximum(np.abs(native_band), 1e-15)).max()))
         return manifest, np.asarray(features), np.asarray(scores)
 
     def analyze_fgsa(self):
         manifest, features, scores = self._load("fgsa", self.settings.fgsa_samples)
         self.fgsa = analyze_fgsa(manifest[self.names].to_numpy(float), features, self.bounds,
                                  self.settings.threshold, self.settings.scaling)
+        protect = scores <= self.settings.target_s11_db
+        # Keep two observed leaders even when an aspirational target has no
+        # feasible sample. Protection never relabels them as target-feasible.
+        protect[np.argsort(scores, kind="stable")[:2]] = True
+        protect[:len(self.external_anchors)] = True
+        self.protected_observations = manifest.loc[protect, ["design_id", "task_id", *self.names]].copy()
+        self.protected_observations["objective"] = scores[protect]
+        self.protected_observations["target_passed"] = scores[protect] <= self.settings.target_s11_db
+        self.protected_observations.to_csv(self.output_dir / "protected_observations.csv", index=False)
         self.fgsa.spectrum.to_csv(self.output_dir / "fgsa_spectrum.csv", index=False)
         self.fgsa.loadings.to_csv(self.output_dir / "fgsa_loadings.csv")
         pd.DataFrame(features).to_csv(self.output_dir / "fgsa_response_vectors.csv", index=False)
@@ -227,7 +264,7 @@ class PaperDomainController:
         else:
             last_error = None
             for dimensions in range(self.fgsa.retained, len(self.names)+1):
-                reduced = self.fgsa.space(dimensions)
+                reduced = self.fgsa.space(dimensions, self.protected_observations[self.names].to_numpy(float))
                 try:
                     physical, latent = reduced.sample(self.settings.prescreen_samples, self.settings.seed+1009,
                                                       self.validator, self.stop_event)
@@ -237,11 +274,20 @@ class PaperDomainController:
             else:
                 raise ValueError(f"无法建立几何可行的降维域：{last_error}")
             self.reduced = reduced
+            actual_dimensions = reduced.dimensions
             if dimensions != self.fgsa.retained:
                 self.log(f"几何可行性保护：保留维度从{self.fgsa.retained}增加为{dimensions}，未强行接受非法平面")
+            if actual_dimensions != dimensions:
+                self.log(f"已观测优良点保护：增加{actual_dimensions-dimensions}个残差方向，保留全部达标点及当前最好的两个观测点")
+            protection_report = {"fgsa_dimensions": self.fgsa.retained,
+                "geometry_fallback": dimensions != self.fgsa.retained,
+                "geometry_candidate_dimensions": dimensions, "actual_dimensions": actual_dimensions,
+                "protected_observation_count": len(self.protected_observations),
+                "protected_observations_retained": True}
+            (self.output_dir / "reduction_protection.json").write_text(json.dumps(protection_report, indent=2), encoding="utf-8")
             manifest = self._tasks(physical, "prescreen")
             manifest.to_csv(path, index=False)
-            pd.DataFrame(latent, columns=[f"z{i+1}" for i in range(dimensions)]).to_csv(self.output_dir / "prescreen_latent.csv", index=False)
+            pd.DataFrame(latent, columns=[f"z{i+1}" for i in range(actual_dimensions)]).to_csv(self.output_dir / "prescreen_latent.csv", index=False)
             (self.output_dir / "reduced_domain.json").write_text(json.dumps(reduced.to_dict(), indent=2), encoding="utf-8")
         self.callback("prepared", {"phase": "prescreen", "count": len(manifest), "output_dir": str(self.output_dir)})
         return manifest
@@ -256,9 +302,18 @@ class PaperDomainController:
     def analyze_prescreen(self):
         self.prepare_prescreen()
         manifest, _, scores = self._load("prescreen", self.settings.prescreen_samples)
-        self.result = confine_domain(self.reduced, manifest[self.names].to_numpy(float), scores,
+        protected = self.protected_observations
+        physical = np.vstack((manifest[self.names].to_numpy(float), protected[self.names].to_numpy(float)))
+        all_scores = np.r_[scores, protected.objective.to_numpy(float)]
+        mask = np.r_[np.zeros(len(manifest), dtype=bool), np.ones(len(protected), dtype=bool)]
+        self.result = confine_domain(self.reduced, physical, all_scores,
                                       self.settings.target_s11_db, self.settings.quality_selection,
-                                      self.settings.quality_fraction, self.settings.pca_padding)
+                                      self.settings.quality_fraction, self.settings.pca_padding, protected=mask)
+        self.result.samples["source_phase"] = ["prescreen"]*len(manifest)+["fgsa"]*len(protected)
+        self.result.samples["task_id"] = [*manifest.task_id, *protected.task_id]
+        self.result.samples["design_id"] = [*manifest.design_id, *protected.design_id]
+        if not self.result.space.contains(protected[self.names].to_numpy(float)).all():
+            raise RuntimeError("Final PCA domain lost a protected FGSA observation")
         self.result.space.context = {key: copy.deepcopy(self.config["antenna"].get(key))
                                      for key in ("name", "physics_revision", "geometry", "fixed")}
         self.result.report.update(fingerprint=self.identity, fidelity=self.settings.fidelity,
@@ -266,7 +321,9 @@ class PaperDomainController:
                                   source_directory=str(self.output_dir), lf_requires_hf_confirmation=self.settings.fidelity == "lf")
         self.result.report.update(fgsa_estimated_dimensions=self.fgsa.retained,
                                   actual_dimensions=self.reduced.dimensions,
-                                  geometry_fallback=self.reduced.dimensions != self.fgsa.retained,
+                                  dimension_expanded=self.reduced.dimensions != self.fgsa.retained,
+                                  geometry_fallback=json.loads((self.output_dir / "reduction_protection.json").read_text())["geometry_fallback"],
+                                  protected_fgsa_count=len(protected), protected_observations_retained=True,
                                   mesh_convergence_certified=False)
         self.result.samples.to_csv(self.output_dir / "quality_samples.csv", index=False)
         pd.DataFrame(self.result.pca_basis).to_csv(self.output_dir / "pca_basis.csv", index=False)

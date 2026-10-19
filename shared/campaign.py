@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping
 
 import pandas as pd
 
-from .config import initialize_workspace, variable_bounds, variable_names
+from .config import independent_test_required, initialize_workspace, variable_bounds, variable_names
 from .constraints import design_validator
 from .sampling import latin_hypercube_sampling
 from .affine_domain import domain_from_config
@@ -18,6 +19,39 @@ from .affine_domain import domain_from_config
 
 BASE_DATA_COLUMNS = ["design_id", "fidelity"]
 TARGET_COLUMNS = ["frequency", "ReS11", "ImS11"]
+
+
+def completed_job_status(config, task, build_only=False):
+    """A leftover CSV is not completion evidence or a physics identity."""
+    folder = initialize_workspace(config)["cst_jobs"]/str(task["task_id"])
+    try:
+        status = json.loads((folder/"status.json").read_text(encoding="utf-8"))
+        job = json.loads((folder/"job.json").read_text(encoding="utf-8"))
+        allowed = {"built", "completed"} if build_only else {"completed"}
+        fidelity = str(task["fidelity"])
+        if (status.get("status") not in allowed or job.get("fidelity") != fidelity
+                or job.get("antenna") != config["antenna"]
+                or job.get("frequency") != config["frequency"]
+                or job.get("mesh") != config["fidelity"][fidelity]):
+            return None
+        if not build_only and job['mesh'].get('validation'):
+            validation = status.get('electromagnetic_validation', {})
+            if not validation.get('approved') or not Path(validation.get('report_path', '')).is_file():
+                return None
+        if not build_only and job['mesh'].get('sampling_validation'):
+            validation = status.get('sampling_validation', {})
+            if not validation.get('approved') or not Path(validation.get('report_path', '')).is_file():
+                return None
+        names = variable_names(config)
+        if set(job["design"]) != set(names) or any(
+                not math.isfinite(float(task[name])) or not math.isclose(
+                    float(job["design"][name]), float(task[name]), rel_tol=1e-12, abs_tol=1e-12)
+                for name in names):
+            return None
+        expected = "model.cst" if build_only else "s11.csv"
+        return status if (folder/expected).is_file() else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def data_columns(config: Mapping[str, Any]) -> list[str]:
@@ -66,6 +100,11 @@ def _sample_feasible_designs(count, bounds, seed, validator):
 
 
 def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.DataFrame:
+    test_required = independent_test_required(config)
+    if int(config["sampling"]["test_designs"]) == 0 and test_required:
+        raise ValueError("sampling.test_designs=0 requires evaluation.independent_test_required=false")
+    if 'port_air_margin_factor' in variable_names(config):
+        raise ValueError('端口空气余量属于数值设置，请校准后固定，不作为正式实体采样变量')
     if config.get("paper_domain_required") and not config.get("model_domain"):
         raise ValueError("请先完成FGSA降维和性能PCA约束，并采用耦合设计域后再生成正式训练任务")
     """Create deterministic LF/HF/test design tasks and save the manifest."""
@@ -96,6 +135,10 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
             ("test", "hf", int(counts["test_designs"])),
         )
     ):
+        if count == 0 and split == "test" and not test_required:
+            continue
+        if count < 1:
+            raise ValueError(f"sampling count for {split}/{fidelity} must be positive")
         domain = domain_from_config(config)
         if domain is None:
             frame = _sample_feasible_designs(count, bounds, seed + index * 997, validator)
@@ -132,6 +175,7 @@ def build_campaign(config: Mapping[str, Any], overwrite: bool = False) -> pd.Dat
         "campaign_fingerprint": _campaign_fingerprint(config),
         "sampling_method": "affine_hit_and_run" if config.get("model_domain") else "feasible_lhs",
         "model_domain": config.get("model_domain"),
+        "evaluation": {"independent_test_required": test_required},
     }
     with (layout["campaign"] / "campaign.json").open("w", encoding="utf-8") as handle:
         json.dump(metadata, handle, indent=2, ensure_ascii=False)
@@ -147,6 +191,8 @@ def combine_results(config: Mapping[str, Any], tasks: Iterable[Mapping[str, Any]
         result_path = layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
         if not result_path.exists():
             continue
+        if completed_job_status(config, task) is None:
+            raise ValueError(f"任务{task['task_id']}的完成状态或物理/网格版本不匹配，拒绝合并残留CSV")
         frame = pd.read_csv(result_path)
         key = "test" if task["split"] == "test" else str(task["fidelity"])
         grouped[key].append(frame)

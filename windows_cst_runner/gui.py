@@ -284,18 +284,20 @@ class CSTCampaignApp(tk.Tk):
             )
         self.parameter_rows = {}
         for row, (name, spec) in enumerate(parameter_catalog(self.config_data).items(), start=1):
-            selected = tk.BooleanVar(value=bool(spec.get("selected")))
+            allowed = spec.get("design_variable_allowed", True)
+            selected = tk.BooleanVar(value=bool(spec.get("selected")) and allowed)
             value = tk.StringVar(value=str(spec.get("value", "")))
             bounds = spec.get("bounds") or ("", "")
             lower = tk.StringVar(value=str(bounds[0]))
             upper = tk.StringVar(value=str(bounds[1]))
-            ttk.Checkbutton(table, variable=selected).grid(row=row, column=0, padx=8, pady=4)
+            ttk.Checkbutton(table, variable=selected, state="normal" if allowed else "disabled").grid(row=row, column=0, padx=8, pady=4)
             unit = f" ({spec.get('unit')})" if spec.get("unit") else ""
             ttk.Label(table, text=name + unit).grid(row=row, column=1, sticky="w", padx=6)
             ttk.Label(table, text=spec.get("description", ""), wraplength=270).grid(
                 row=row, column=2, sticky="w", padx=6
             )
-            source_label = "论文" if spec.get("source") == "paper" else "工程假设"
+            source_label = ("数值设置（固定）" if not allowed else
+                            "论文" if spec.get("source") == "paper" else "工程假设")
             ttk.Label(table, text=source_label).grid(row=row, column=3, sticky="w", padx=6)
             value_entry = ttk.Entry(table, textvariable=value, width=12)
             lower_entry = ttk.Entry(table, textvariable=lower, width=12)

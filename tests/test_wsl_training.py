@@ -2,6 +2,7 @@ import io
 import tarfile
 import tempfile
 import unittest
+import copy
 from pathlib import Path
 
 from linux_mfsnn_trainer.cli import main
@@ -11,9 +12,46 @@ from windows_cst_runner.wsl_trainer import (
     windows_to_wsl_path,
     validate_training_datasets,
 )
+from windows_cst_runner.wsl_predictor import validate_model_config
+from shared.config import DEFAULT_CONFIG, initialize_workspace
+from linux_mfsnn_trainer.pipeline import _validate_frame, train_campaign
+import pandas as pd
+import numpy as np
 
 
 class TestWSLTraining(unittest.TestCase):
+    def test_test_structure_cannot_be_reused_under_another_identifier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config['project']['workspace'] = directory
+            config['antenna']['variables'] = {'x': {'bounds': [0., 1.]}}
+            config['sampling'].update(lf_designs=1, hf_designs=1, test_designs=1)
+            folder = initialize_workspace(config)['datasets']
+            for index, filename in enumerate(('lf_dataset.csv', 'hf_dataset.csv', 'test_dataset.csv')):
+                pd.DataFrame({'design_id': [f'other_id_{index}']*3, 'x': [.4]*3,
+                    'frequency': [3.1, 5., 10.6], 'ReS11': [.1]*3, 'ImS11': [0.]*3}).to_csv(folder/filename, index=False)
+            with self.assertRaisesRegex(ValueError, 'overlap'):
+                train_campaign(config)
+    def test_new_model_rejects_changed_fidelity_settings(self):
+        config = copy.deepcopy(DEFAULT_CONFIG)
+        metadata = {"design_columns": list(config["antenna"]["variables"]),
+                    "frequency": config["frequency"], "fidelity": copy.deepcopy(config["fidelity"])}
+        validate_model_config(metadata, config)
+        config["fidelity"]["hf"]["lines_per_wavelength"] += 1
+        with self.assertRaisesRegex(ValueError, "数值设置"):
+            validate_model_config(metadata, config)
+
+    def test_training_rejects_nonfinite_or_changing_structure_curve(self):
+        frame = pd.DataFrame({"design_id": ["a"]*3, "x": [1., 1., 1.],
+            "frequency": [3.1, 5., 10.6], "ReS11": [.1]*3, "ImS11": [0.]*3})
+        _validate_frame(frame, 'fixture', ['x', 'frequency'])
+        frame.loc[1, 'ReS11'] = np.inf
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            _validate_frame(frame, 'fixture', ['x', 'frequency'])
+        frame.loc[1, 'ReS11'], frame.loc[1, 'x'] = .1, 2.
+        with self.assertRaisesRegex(ValueError, "physical parameters"):
+            _validate_frame(frame, 'fixture', ['x', 'frequency'])
+
     def test_windows_package_path_is_visible_inside_wsl(self):
         converted = windows_to_wsl_path(Path(r"D:\KJJproject\ann_cpw\data\packages\run.tar.gz"))
         self.assertEqual(

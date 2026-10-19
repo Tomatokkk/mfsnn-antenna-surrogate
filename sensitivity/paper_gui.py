@@ -103,15 +103,16 @@ class PaperScreeningTab:
         for col, title in enumerate(("参与", "参数", "代表值", "下界", "上界")):
             ttk.Label(host, text=title).grid(row=0, column=col, padx=4)
         for i, (name, spec) in enumerate(parameter_catalog(self.app.config_data).items(), 1):
+            allowed = spec.get("design_variable_allowed", True)
             value = float(spec["value"])
             bounds = spec.get("screening_bounds") or spec.get("bounds") or (
                 (.8*value, 1.2*value) if value > 0 else (value-1, value+1))
-            row = {"active": tk.BooleanVar(value=bool(spec.get("screening_default", spec.get("selected", False)))),
+            row = {"active": tk.BooleanVar(value=allowed and bool(spec.get("screening_default", spec.get("selected", False)))),
                    "baseline": tk.StringVar(value=f"{value:g}"),
                    "lower": tk.StringVar(value=f"{float(bounds[0]):g}"), "upper": tk.StringVar(value=f"{float(bounds[1]):g}")}
             self.parameter_rows[name] = row
-            ttk.Checkbutton(host, variable=row["active"]).grid(row=i, column=0)
-            ttk.Label(host, text=name).grid(row=i, column=1, sticky="w")
+            ttk.Checkbutton(host, variable=row["active"], state="normal" if allowed else "disabled").grid(row=i, column=0)
+            ttk.Label(host, text=name if allowed else name+"（数值固定）").grid(row=i, column=1, sticky="w")
             for col, key in enumerate(("baseline", "lower", "upper"), 2):
                 ttk.Entry(host, textvariable=row[key], width=10).grid(row=i, column=col, padx=4, pady=2)
         settings = ttk.LabelFrame(left, text="FGSA设置与分析频段", padding=6)

@@ -16,7 +16,7 @@ from typing import Callable, Dict, Mapping, Optional, Union
 import numpy as np
 import pandas as pd
 
-from shared.campaign import build_campaign, combine_results
+from shared.campaign import build_campaign, combine_results, completed_job_status
 from shared.config import (
     initialize_workspace,
     parameter_catalog,
@@ -330,31 +330,79 @@ class CampaignController:
             for fidelity in ("lf", "hf")
         ]
 
+    def _reusable_calibration_task(self, task: Mapping):
+        """Resolve a prior calibration reference using this fidelity's exact job contract.
+
+        The pair fingerprint changes when either mesh changes. A still-identical HF
+        result can therefore have an older token; retain its actual identity rather
+        than renaming its files or recalculating it because only LF was refined.
+        """
+        reports = [self.calibration_path]
+        history = self.layout["calibration"] / "history"
+        if history.is_dir():
+            reports.extend(sorted(history.glob("*/fidelity_calibration.json"), reverse=True))
+        fidelity = str(task["fidelity"])
+        seen = {str(task["task_id"])}
+        for report_path in reports:
+            try:
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                task_id = str(report[f"{fidelity}_task_id"])
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if (task_id in seen or Path(task_id).name != task_id
+                    or not task_id.startswith(f"calibration_{fidelity}_")):
+                continue
+            seen.add(task_id)
+            candidate = {**task, "task_id": task_id}
+            status = completed_job_status(self.config, candidate)
+            if status is not None:
+                return candidate, status, report_path
+        return None
+
+    def _archive_calibration_report(self) -> Optional[Path]:
+        """Preserve the old paired curves and report before replacing either file."""
+        files = [self.calibration_path, self.layout["calibration"] / "paired_s11.csv"]
+        if not any(path.is_file() for path in files):
+            return None
+        archive = self.layout["calibration"] / "history" / str(time.time_ns())
+        archive.mkdir(parents=True, exist_ok=False)
+        for path in files:
+            if path.is_file():
+                shutil.copy2(path, archive / path.name)
+        return archive
+
     def calibrate_fidelity(self, force: bool = False) -> Dict[str, object]:
         """Run the same representative design at LF and HF, then verify separation."""
         self.doctor()
         self.require_model_approval()
         tasks = self._calibration_tasks()
         statuses: Dict[str, Dict] = {}
+        sources = {}
         for current, task in enumerate(tasks, start=1):
             fidelity = str(task["fidelity"])
-            output_dir = self.layout["cst_jobs"] / str(task["task_id"])
-            result_path = output_dir / "s11.csv"
-            status_path = output_dir / "status.json"
-            if not force and result_path.exists() and status_path.exists():
-                with status_path.open("r", encoding="utf-8") as handle:
-                    status = json.load(handle)
-                if status.get("status") == "completed":
-                    self.log_callback(f"复用已有 {fidelity.upper()} 校准结果：{result_path}")
-                else:
-                    status = self._run_one(task)
-            else:
+            status = completed_job_status(self.config, task) if not force else None
+            prior_report = None
+            if status is None and not force:
+                reusable = self._reusable_calibration_task(task)
+                if reusable is not None:
+                    task, status, prior_report = reusable
+                    tasks[current - 1] = task
+            result_path = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
+            reused = status is not None
+            if status is None:
                 status = self._run_one(task)
+            else:
+                self.log_callback(f"复用已有 {fidelity.upper()} 校准结果：{result_path}")
             if status.get("status") != "completed":
                 raise RuntimeError(
                     f"{fidelity.upper()} 校准仿真失败：{status.get('error', 'unknown error')}"
                 )
             statuses[fidelity] = status
+            sources[fidelity] = {
+                "task_id": str(task["task_id"]),
+                "reused": reused,
+                "source_report_path": str(prior_report) if prior_report else None,
+            }
             self.progress_callback(f"保真度校准 {fidelity.upper()}", current, 2)
             if self.stop_requested and current < 2:
                 raise RuntimeError("保真度校准已安全停止")
@@ -378,9 +426,16 @@ class CampaignController:
                 },
                 "lf_task_id": tasks[0]["task_id"],
                 "hf_task_id": tasks[1]["task_id"],
+                "task_sources": sources,
             }
         )
         self.layout["calibration"].mkdir(parents=True, exist_ok=True)
+        archived = self._archive_calibration_report()
+        if archived is not None:
+            report["previous_report_archive"] = str(archived)
+            for source in sources.values():
+                if source["source_report_path"] == str(self.calibration_path):
+                    source["source_report_path"] = str(archived / self.calibration_path.name)
         paired.to_csv(self.layout["calibration"] / "paired_s11.csv", index=False)
         with self.calibration_path.open("w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, allow_nan=False)
@@ -437,14 +492,9 @@ class CampaignController:
         }
         output_dir = self.layout["cst_jobs"] / str(task["task_id"])
         result_path = output_dir / "s11.csv"
-        status_path = output_dir / "status.json"
-        status = None
-        if not force and result_path.exists() and status_path.exists():
-            with status_path.open("r", encoding="utf-8") as handle:
-                previous = json.load(handle)
-            if previous.get("status") == "completed":
-                status = previous
-                self.log_callback(f"复用已有 HF 验证结果：{result_path}")
+        status = completed_job_status(self.config, task) if not force else None
+        if status is not None:
+            self.log_callback(f"复用已有 HF 验证结果：{result_path}")
         if status is None:
             status = self._run_one(task)
         if status.get("status") != "completed" or not result_path.exists():
@@ -475,8 +525,25 @@ class CampaignController:
             "output_dir": str((self.layout["cst_jobs"] / str(task["task_id"])).resolve()),
         }
 
+    def _archive_previous_attempt(self, output_dir: Path) -> Optional[Path]:
+        """Preserve a failed/forced prior attempt before writing the same task."""
+        output_dir = Path(output_dir).resolve()
+        jobs_root = self.layout['cst_jobs'].resolve()
+        if output_dir.parent != jobs_root:
+            raise ValueError('CST task directory must be a direct child of this workspace jobs directory')
+        if not output_dir.exists() or not any(output_dir.iterdir()):
+            return None
+        archive = jobs_root.parent/'attempts'/output_dir.name/str(time.time_ns())
+        if jobs_root.parent not in archive.resolve().parents:
+            raise ValueError('CST attempt archive must remain within this workspace')
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(output_dir), str(archive))
+        self.log_callback(f'保留上一次计算：{archive}')
+        return archive
+
     def _run_one(self, task: Mapping, build_only: bool = False) -> Dict:
         output_dir = self.layout["cst_jobs"] / str(task["task_id"])
+        self._archive_previous_attempt(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         job_path = output_dir / "job.json"
         with job_path.open("w", encoding="utf-8") as handle:
@@ -548,14 +615,7 @@ class CampaignController:
         for attempted, (index, task) in enumerate(manifest.iterrows(), start=1):
             if self.stop_requested:
                 break
-            result_file = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
-            reusable = result_file.exists()
-            previous_status = result_file.parent / "status.json"
-            if reusable and previous_status.exists():
-                try:
-                    reusable = json.loads(previous_status.read_text(encoding="utf-8")).get("status") == "completed"
-                except (OSError, ValueError):
-                    reusable = False
+            reusable = completed_job_status(self.config, task) is not None
             if resume and reusable:
                 manifest.at[index, "status"] = "completed"
                 self.log_callback(f"跳过已完成筛选任务：{task['design_id']}")
@@ -583,17 +643,12 @@ class CampaignController:
         for index, task in manifest.iterrows():
             if attempted >= total or self.stop_requested:
                 break
-            result_file = self.layout["cst_jobs"] / str(task["task_id"]) / "s11.csv"
-            status_file = self.layout["cst_jobs"] / str(task["task_id"]) / "status.json"
-            if resume and result_file.exists() and not build_only:
-                manifest.at[index, "status"] = "completed"
+            previous = completed_job_status(self.config, task, build_only=build_only) if resume else None
+            if previous is not None:
+                manifest.at[index, "status"] = previous["status"]
+                manifest.at[index, "error"] = ""
+                manifest.at[index, "elapsed_seconds"] = previous.get("elapsed_seconds", "")
                 self.log_callback(f"跳过已完成任务：{task['design_id']}")
-            elif resume and build_only and status_file.exists():
-                with status_file.open("r", encoding="utf-8") as handle:
-                    previous = json.load(handle)
-                if previous.get("status") in {"built", "completed"}:
-                    manifest.at[index, "status"] = previous["status"]
-                    continue
             else:
                 status = self._run_one(task, build_only=build_only)
                 manifest.at[index, "status"] = status.get("status", "failed")
@@ -604,7 +659,8 @@ class CampaignController:
             self.progress_callback(str(task["design_id"]), attempted, total)
             if manifest.at[index, "status"] == "failed":
                 self.log_callback(f"任务失败：{manifest.at[index, 'error']}")
-        combine_results(self.config, manifest.to_dict("records"))
+        if not build_only:
+            combine_results(self.config, manifest.to_dict("records"))
         return manifest
 
     def package(self) -> Path:

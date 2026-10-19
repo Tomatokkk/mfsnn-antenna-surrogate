@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, Mapping, Union
@@ -182,6 +184,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hf_designs": 2,
         "test_designs": 2,
     },
+    "evaluation": {
+        "independent_test_required": True,
+    },
     "fidelity": {
         "lf": {
             "lines_per_wavelength": 14,
@@ -238,6 +243,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 
+def antenna_content_fingerprint(antenna: Mapping[str, Any]) -> str:
+    """Recipe file location is provenance, not antenna geometry/materials."""
+    content = {key: value for key, value in antenna.items() if key != 'recipe'}
+    return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':'),
+                                     ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 def variable_specs(config: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Return normalized design-variable metadata in configuration order.
 
@@ -272,6 +284,22 @@ def variable_names(config: Mapping[str, Any]) -> list[str]:
     return list(variable_specs(config))
 
 
+def independent_test_required(config: Mapping[str, Any]) -> bool:
+    """Independent HF testing is required unless explicitly disabled.
+
+    Collection-only experiments can reserve their HF budget for an internal
+    train/validation split.  Missing fields preserve the historical test-set
+    requirement; strings and integers must not silently disable it.
+    """
+    evaluation = config.get("evaluation", {})
+    if not isinstance(evaluation, Mapping):
+        raise ValueError("evaluation must be an object")
+    required = evaluation.get("independent_test_required", True)
+    if not isinstance(required, bool):
+        raise ValueError("evaluation.independent_test_required must be a boolean")
+    return required
+
+
 def parameter_catalog(config: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Return all paper and engineering parameters with their current roles."""
     antenna = config["antenna"]
@@ -290,6 +318,8 @@ def parameter_catalog(config: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
         item["selected"] = name in active
         item.setdefault("tunable", True)
         item.setdefault("source", "engineering_assumption")
+        item["design_variable_allowed"] = name != "port_air_margin_factor"
+        item["role"] = "physical" if item["design_variable_allowed"] else "numerical"
     return catalog
 
 
@@ -308,6 +338,8 @@ def apply_parameter_selection(
         current["selected"] = selected
         current["value"] = value
         if selected:
+            if not current.get("design_variable_allowed", True):
+                raise ValueError(f"{name}属于端口数值设置，校准后固定，不能作为实体设计变量")
             if not bounds or len(bounds) != 2:
                 raise ValueError(f"Selected parameter {name} requires lower and upper bounds")
             lower, upper = float(bounds[0]), float(bounds[1])
@@ -483,6 +515,38 @@ def workspace_path(config: Mapping[str, Any]) -> Path:
     return workspace.resolve()
 
 
+def _validate_training_settings(settings: Mapping[str, Any]) -> None:
+    if not isinstance(settings, Mapping):
+        raise ValueError("training must be an object")
+    activation = settings.get("activation", "tanh")
+    if not isinstance(activation, str) or activation not in {"tanh", "leaky_relu"}:
+        raise ValueError("training.activation must be tanh or leaky_relu")
+    initialization = settings.get("initialization", "default")
+    if not isinstance(initialization, str) or initialization not in {"default", "xavier"}:
+        raise ValueError("training.initialization must be default or xavier")
+    frequency_features = settings.get("frequency_features", [])
+    if not isinstance(frequency_features, (list, tuple)):
+        raise ValueError("training.frequency_features must be a sequence of finite positive numbers")
+    if any(isinstance(value, bool) or not isinstance(value, (float, int))
+           or not math.isfinite(value) or value <= 0 for value in frequency_features):
+        raise ValueError("training.frequency_features must contain finite positive numbers")
+    for key, default in (("lr_scheduler_patience", 0), ("min_epochs", 0),
+                         ("lbfgs_max_iter", 0), ("lbfgs_history_size", 20)):
+        value = settings.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < (1 if key == "lbfgs_history_size" else 0):
+            raise ValueError(f"training.{key} must be {'positive' if key == 'lbfgs_history_size' else 'non-negative'} integer")
+    for key, default, allow_zero in (
+        ("negative_slope", .01, True), ("min_learning_rate", 1e-6, False),
+        ("lbfgs_learning_rate", .5, False), ("lr_scheduler_factor", .5, False),
+        ("hf_band_peak_weight", 0.0, True), ("hf_peak_db_scale", 6.0, False),
+    ):
+        value = settings.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0 or (not allow_zero and value == 0):
+            raise ValueError(f"training.{key} must be finite and {'non-negative' if allow_zero else 'positive'}")
+    if float(settings.get("lr_scheduler_factor", .5)) >= 1:
+        raise ValueError("training.lr_scheduler_factor must be smaller than 1")
+
+
 def validate_config(config: Mapping[str, Any]) -> None:
     version = int(config.get("schema_version", 1))
     if version > SUPPORTED_CONFIG_SCHEMA_VERSION:
@@ -535,9 +599,15 @@ def validate_config(config: Mapping[str, Any]) -> None:
     if int(frequency["training_points"]) > int(frequency["export_points"]):
         raise ValueError("training_points cannot exceed export_points")
     sampling = config["sampling"]
-    for key in ("lf_designs", "hf_designs", "test_designs"):
+    for key in ("lf_designs", "hf_designs"):
         if int(sampling[key]) < 1:
             raise ValueError(f"sampling.{key} must be positive")
+    test_count = int(sampling["test_designs"])
+    required = independent_test_required(config)
+    if test_count < 0 or (required and test_count == 0):
+        minimum = "positive" if required else "non-negative"
+        raise ValueError(f"sampling.test_designs must be {minimum}; "
+                         "zero requires evaluation.independent_test_required=false")
     calibration = config["calibration"]
     if int(calibration["large_batch_threshold"]) < 1:
         raise ValueError("calibration.large_batch_threshold must be positive")
@@ -548,3 +618,4 @@ def validate_config(config: Mapping[str, Any]) -> None:
         raise ValueError("calibration.max_hf_resonance_db must be negative")
     if config["transfer"]["mode"] not in {"none", "shared_folder", "scp"}:
         raise ValueError("transfer.mode must be none, shared_folder, or scp")
+    _validate_training_settings(config["training"])

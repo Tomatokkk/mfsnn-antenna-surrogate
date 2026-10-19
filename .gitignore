@@ -12,3 +12,7 @@ build/
 .venv-linux/
 *.egg-info/
 tmp/
+
+# Local experiment evidence, source snapshots and trained checkpoints.
+artifacts/
+outputs/range_search_validation/

@@ -11,6 +11,7 @@ from typing import Dict, Mapping, Optional
 
 import numpy as np
 import pandas as pd
+from shared.config import antenna_content_fingerprint
 
 
 def _fingerprint(value: Mapping) -> str:
@@ -44,6 +45,8 @@ def validate_model_parameters(metadata: Mapping, parameters: Mapping[str, float]
 
 
 def validate_model_config(metadata: Mapping, config: Mapping) -> None:
+    if metadata.get("fidelity") is not None and metadata["fidelity"] != config["fidelity"]:
+        raise ValueError("当前LF/HF数值设置与训练模型不同，请加载模型对应的实验配置")
     active_names = list(config["antenna"]["variables"])
     model_names = list(metadata["design_columns"])
     if active_names != model_names:
@@ -55,8 +58,12 @@ def validate_model_config(metadata: Mapping, config: Mapping) -> None:
         model_domain, configured = metadata.get("model_domain"), config.get("model_domain")
         if not model_domain or not configured or AffineDomain.from_dict(model_domain).to_dict()["domain_id"] != AffineDomain.from_dict(configured).to_dict()["domain_id"]:
             raise ValueError("当前耦合设计域与模型不兼容，请加载该模型对应的实验配置")
-    expected_fingerprint = metadata.get("antenna_fingerprint")
-    if expected_fingerprint and expected_fingerprint != _fingerprint(config["antenna"]):
+    expected_fingerprint = metadata.get('antenna_content_fingerprint')
+    actual_fingerprint = antenna_content_fingerprint(config['antenna'])
+    if not expected_fingerprint:
+        expected_fingerprint = metadata.get("antenna_fingerprint")
+        actual_fingerprint = _fingerprint(config['antenna'])
+    if expected_fingerprint and expected_fingerprint != actual_fingerprint:
         raise ValueError("当前天线几何或固定参数与训练模型不同，不能使用该模型")
     model_frequency = metadata.get("frequency", {})
     active_frequency = config["frequency"]

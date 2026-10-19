@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +68,19 @@ class TestObjective(unittest.TestCase):
         ).evaluate(response)
         self.assertAlmostEqual(score.penalty, 4.0)
         self.assertAlmostEqual(score.fitness, -6.0)
+
+    def test_incomplete_invalid_or_unsorted_band_cannot_pass(self):
+        objective = S11Objective(S11ObjectiveConfig(3.1, 10.6, -30.))
+        for frequency, db in [([3.1, 4.], [-40., -40.]),
+                              ([3.1, 5., 10.6], [-40., np.nan, -40.]),
+                              ([10.6, 3.1], [-40., -40.])]:
+            self.assertFalse(np.isfinite(objective.evaluate({"frequency": frequency, "s11_db": db}).fitness))
+
+    def test_target_does_not_change_default_minimax_ranking(self):
+        response = {"frequency": [3.1, 10.6], "s11_db": [-15., -20.]}
+        for target in (-10., -30.):
+            score = S11Objective(S11ObjectiveConfig(3.1, 10.6, target)).evaluate(response)
+            self.assertEqual(score.fitness, -15.)
 
 
 class TestPSO(unittest.TestCase):
@@ -137,6 +151,21 @@ class TestAntennaOptimizer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Baseline fixed"):
             AntennaOptimizer(FakeSurrogate(), settings)
 
+    def test_known_baseline_is_retained_even_with_one_swarm_iteration(self):
+        settings = self._settings()
+        settings.baseline_parameters["x"] = .3
+        settings = replace(settings, pso=PSOConfig(population_size=2, iterations=1))
+        result = AntennaOptimizer(FakeSurrogate(), settings).run()
+        self.assertEqual(result.best.parameters["x"], .3)
+        self.assertEqual(result.best.parameters, result.top_candidates[0].parameters)
+
+    def test_reference_baseline_outside_selected_search_range_cannot_be_ranked(self):
+        settings = self._settings()
+        settings.baseline_parameters["x"] = .3
+        settings.parameter_bounds["x"] = (.6, 1.)
+        result = AntennaOptimizer(FakeSurrogate(), settings).run()
+        self.assertTrue(all(item.parameters["x"] >= .6 for item in result.top_candidates))
+
     def test_controller_writes_reproducible_first_stage_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
             config = copy.deepcopy(DEFAULT_CONFIG)
@@ -202,6 +231,32 @@ class TestAntennaOptimizer(unittest.TestCase):
                 "s11_comparison.png",
             ):
                 self.assertTrue((controller.output_dir / name).exists(), name)
+
+    def test_hf_peak_between_prediction_points_cannot_be_hidden_by_alignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["project"]["workspace"] = directory
+            config["antenna"]["variables"] = {"x": [0., 1.], "fixed": [1., 2.]}
+            config["antenna"]["name"] = "mock_peak_fixture"
+            config["antenna"]["screening"] = {"constraints": []}
+            surrogate = FakeSurrogate()
+            result_csv = Path(directory)/"hf_peak.csv"
+            class PeakCampaign:
+                def validate_prediction(self, parameters):
+                    f = np.unique(np.r_[np.linspace(3.1, 10.6, 31), 3.15])
+                    r = surrogate.predict_s11(parameters, f)
+                    r["re_s11"][f == 3.15] = 10**(-5/20)
+                    pd.DataFrame({"frequency": f, "ReS11": r["re_s11"], "ImS11": r["im_s11"]}).to_csv(result_csv, index=False)
+                    return {"s11_csv": str(result_csv), "task_id": "mock_peak"}
+            controller = OptimizationController(config, surrogate, self._settings(),
+                campaign_controller_factory=lambda **_: PeakCampaign())
+            controller.run()
+            metrics = controller.verify_best()
+            self.assertEqual(metrics["status"], "FAIL")
+            self.assertAlmostEqual(metrics["cst_worst_s11_db"], -5.)
+            self.assertEqual(metrics["hf_acceptance_points"], 32)
+            comparison = pd.read_csv(controller.output_dir/"comparison.csv")
+            self.assertAlmostEqual(comparison.loc[np.isclose(comparison.frequency, 3.15), "cst_hf_optimized_s11_db"].iloc[0], -5.)
 
 
 if __name__ == "__main__":

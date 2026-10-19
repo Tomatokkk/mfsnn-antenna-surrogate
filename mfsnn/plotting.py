@@ -21,6 +21,7 @@ def plot_prediction_curve(
     test_frame: pd.DataFrame,
     prediction: np.ndarray,
     output_path: Path,
+    title_prefix: str = "Held-out HF response",
 ) -> object:
     """Plot one complete held-out frequency sweep and return its design id."""
     design_id = test_frame["design_id"].iloc[0]
@@ -46,7 +47,7 @@ def plot_prediction_curve(
         axes[index].grid(alpha=0.25)
         axes[index].legend()
     axes[-1].set_xlabel("Frequency (GHz)")
-    figure.suptitle(f"Held-out HF response — design {design_id}")
+    figure.suptitle(f"{title_prefix} — design {design_id}")
     figure.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, dpi=180, bbox_inches="tight")
@@ -62,7 +63,7 @@ def plot_training_history(lf_result, hf_result, output_path: Path) -> None:
         axis.axvline(result.best_epoch - 1, color="gray", linestyle=":", label="Best epoch")
         axis.set_title(title)
         axis.set_xlabel("Epoch")
-        axis.set_ylabel("MSE (standardized)")
+        axis.set_ylabel("Training objective")
         axis.grid(alpha=0.25)
         axis.legend()
     figure.tight_layout()

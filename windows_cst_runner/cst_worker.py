@@ -270,9 +270,9 @@ def _boundary_history(boundaries):
             " .Ymax {}".format(_q(boundaries.get("ymax", "expanded open"))),
             " .Zmin {}".format(_q(boundaries.get("zmin", "expanded open"))),
             " .Zmax {}".format(_q(boundaries.get("zmax", "expanded open"))),
-            ' .Xsymmetry "none"',
-            ' .Ysymmetry "none"',
-            ' .Zsymmetry "none"',
+            ' .Xsymmetry {}'.format(_q(boundaries.get("x_symmetry", "none"))),
+            ' .Ysymmetry {}'.format(_q(boundaries.get("y_symmetry", "none"))),
+            ' .Zsymmetry {}'.format(_q(boundaries.get("z_symmetry", "none"))),
             " .ApplyInAllDirections False",
             "End With",
         ]
@@ -285,6 +285,15 @@ def _port_history(port, parameters):
     xr = _range(port["x"], parameters)
     yr = _range(port["y"], parameters)
     zr = _range(port["z"], parameters)
+    shield = port.get("shield")
+    if shield is not None and shield not in ("none", "PEC", "PMC"):
+        raise ValueError("Waveguide port shield must be none, PEC or PMC")
+    reference = port.get('reference_plane_distance', 0)
+    if isinstance(reference, bool):
+        raise ValueError('Port reference_plane_distance must be a finite numeric expression')
+    reference = _evaluate(reference, parameters)
+    if not math.isfinite(reference):
+        raise ValueError('Port reference_plane_distance must be finite')
     return "\n".join(
         [
             "With Port",
@@ -293,19 +302,75 @@ def _port_history(port, parameters):
             " .NumberOfModes {}".format(_q(port.get("modes", 1))),
             " .AdjustPolarization False",
             ' .PolarizationAngle "0.0"',
-            ' .ReferencePlaneDistance "0"',
+            ' .ReferencePlaneDistance {}'.format(_q('{:.12g}'.format(reference))),
             ' .TextSize "50"',
             ' .Coordinates "Free"',
             " .Orientation {}".format(_q(port.get("orientation", "ymin"))),
-            " .PortOnBound False",
+            " .PortOnBound {}".format("True" if port.get("on_boundary", False) else "False"),
             " .ClipPickedPortToBound False",
             " .Xrange {}, {}".format(_q(xr[0]), _q(xr[1])),
             " .Yrange {}, {}".format(_q(yr[0]), _q(yr[1])),
             " .Zrange {}, {}".format(_q(zr[0]), _q(zr[1])),
+            *([" .Shield {}".format(_q(shield))] if shield is not None else []),
             " .Create",
             "End With",
         ]
     )
+
+
+def _background_history(background, parameters):
+    """Hold the calculation box fixed when port dimensions change.
+
+    CST includes free-port extents in its structure box. Explicit added space
+    must therefore compensate those extents, rather than add a fixed distance
+    to an already port-dependent box. All boundary faces must use plain open.
+    """
+    box = {axis: tuple(_evaluate(value, parameters) for value in background['calculation_box'][axis])
+           for axis in ('x','y','z')}
+    if not all(math.isfinite(v) for pair in box.values() for v in pair) or any(a >= b for a,b in box.values()):
+        raise ValueError('Explicit calculation box must have finite increasing coordinates')
+    variables = ('cbxmin','cbxmax','cbymin','cbymax','cbzmin','cbzmax')
+    spaces = ('bgxmin','bgxmax','bgymin','bgymax','bgzmin','bgzmax')
+    lines = ['Dim '+', '.join(v+' As Double' for v in (*variables,*spaces)),
+             'Boundary.GetStructureBox '+','.join(variables)]
+    expressions = []
+    for index,axis in enumerate(('x','y','z')):
+        low, high = box[axis]
+        minimum, maximum = variables[2*index:2*index+2]
+        lines.extend([f'If {minimum} < {low:.16g}-0.000001 Then Err.Raise 1001, , "Port/model exceeds fixed box"',
+                      f'If {maximum} > {high:.16g}+0.000001 Then Err.Raise 1001, , "Port/model exceeds fixed box"'])
+        lower_space, upper_space = spaces[2*index:2*index+2]
+        lines.extend([f'{lower_space} = {minimum}-({low:.16g})',
+                      f'{upper_space} = ({high:.16g})-{maximum}'])
+        expressions.extend([f' .{axis.upper()}minSpace {lower_space}',
+                            f' .{axis.upper()}maxSpace {upper_space}'])
+    lines.extend(['With Background',' .ApplyInAllDirections False',*expressions,'End With'])
+    return '\n'.join(lines)
+
+
+def _verify_calculation_box(project, geometry, parameters, output_dir):
+    if not geometry.get('background'):
+        return None
+    path = Path(output_dir)/'calculation_box.csv'
+    if path.exists():
+        raise FileExistsError('Calculation-box evidence already exists')
+    variables = ('bxmin','bxmax','bymin','bymax','bzmin','bzmax')
+    code = ['Sub Main','Dim '+', '.join(v+' As Double' for v in variables),
+            'Dim f As Integer','f = FreeFile',
+            'Boundary.GetCalculationBox '+','.join(variables),
+            'Open '+_q(path)+' For Output As #f',
+            'Print #f, "xmin,xmax,ymin,ymax,zmin,zmax"',
+            'Print #f, '+ ' & "," & '.join('CStr('+v+')' for v in variables),
+            'Close #f','End Sub']
+    project.model3d._execute_vba_code('\n'.join(code))
+    with path.open(newline='') as handle:
+        actual = {key: float(value) for key,value in next(csv.DictReader(handle)).items()}
+    target = geometry['background']['calculation_box']
+    expected = {axis+side: _evaluate(value, parameters) for axis,pair in target.items()
+                for side,value in zip(('min','max'), pair)}
+    if any(not math.isclose(actual[key], value, rel_tol=0, abs_tol=1e-6) for key,value in expected.items()):
+        raise RuntimeError('CST calculation box differs from explicit target: '+repr(actual))
+    return actual
 
 
 def validate_antenna_recipe(antenna):
@@ -325,6 +390,8 @@ def validate_antenna_recipe(antenna):
         raise ValueError("antenna.geometry.ports must contain at least one port")
     for port in ports:
         _port_history(port, parameters)
+    if geometry.get('background'):
+        _background_history(geometry['background'], parameters)
     return {
         "name": antenna.get("name", antenna.get("type", "unnamed")),
         "design_variables": design,
@@ -371,14 +438,133 @@ def _mesh_history(mesh):
     )
 
 
+def _frequency_solver_history(mesh, frequency):
+    """The same FD settings exercised in isolated real CST diagnostics."""
+    return '\n'.join([
+        'ChangeSolverType "HF Frequency Domain"', 'With FDSolver', ' .Reset',
+        ' .SetMethod "Tetrahedral", "General purpose"', ' .AccuracyTet 1e-8',
+        ' .SetAllowFloatDirectSolver False', ' .Stimulation "All", "All"',
+        ' .AutoNormImpedance True', ' .NormingImpedance 50',
+        ' .CalcPowerLoss '+('True' if mesh.get('calculate_power_loss', True) else 'False'),
+        ' .MeshAdaptionTet '+('True' if mesh.get('mesh_adaptation') else 'False'),
+        ' .SetSweepThreshold "S-Parameters", 0.0001', ' .SweepErrorChecks 2',
+        ' .SweepMinimumSamples 9', ' .SetNumberOfResultDataSamples '+str(int(frequency['export_points'])),
+        ' .UseDistributedComputing False', ' .ModesOnly False', 'End With'])
+
+
+def _fd_tet_mesh_history(mesh):
+    """Explicit tetrahedral sizing, opt-in to preserve existing profile semantics.
+
+    Use the CST 2025 version-one Tet settings used by its installed templates.
+    Legacy Mesh.*Tet setters do not update these active settings. Geometric
+    refinement is explicit; the solver's automatic wavelength policy is retained.
+    """
+    settings = mesh.get('fd_tet_mesh')
+    if settings is None:
+        return ''
+    expected = {'steps_per_box_near', 'steps_per_box_far'}
+    if not isinstance(settings, dict) or set(settings) != expected:
+        raise ValueError('mesh.fd_tet_mesh requires exactly steps_per_box_near and steps_per_box_far')
+    if mesh.get('solver_kind', 'td') != 'fd-tet':
+        raise ValueError('mesh.fd_tet_mesh requires solver_kind fd-tet')
+    for name, value in settings.items():
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            raise ValueError(f'mesh.fd_tet_mesh.{name} must be a finite positive number')
+    return '\n'.join([
+        'With Mesh', ' .MeshType "Tetrahedral"',
+        'End With', 'With MeshSettings', ' .SetMeshType "Tet"', ' .Set "Version", 1%',
+        ' .Set "StepsPerBoxNear", "'+str(settings['steps_per_box_near'])+'"',
+        ' .Set "StepsPerBoxFar", "'+str(settings['steps_per_box_far'])+'"',
+        ' .Set "ModelBoxDescrNear", "maxedge"', ' .Set "ModelBoxDescrFar", "maxedge"',
+        ' .Set "UseMaxStepAbsolute", "0"', ' .Set "MaxStepNear", "0"',
+        ' .Set "MaxStepFar", "0"', ' .Set "UseSameNearToAndFarFrom", "0"', 'End With'])
+
+
+def _adaptation_history(settings, solver_kind, frequency):
+    broadband_check = settings.get('broadband_check', True)
+    if not isinstance(broadband_check, bool):
+        raise ValueError('adaptation_settings.broadband_check must be a boolean')
+    if not broadband_check and solver_kind != 'fd-tet':
+        raise ValueError('Disabling the broadband mesh check requires solver_kind fd-tet')
+    passes, delta = int(settings['max_passes']), float(settings['max_delta_s'])
+    minimum = int(settings.get('min_passes', 3))
+    if not 3 <= minimum <= passes <= 30 or not 0 < delta < 1:
+        raise ValueError('Invalid explicit mesh adaptation settings')
+    low, high = settings.get('band_ghz', [frequency['start_ghz'], frequency['stop_ghz']])
+    if not float(frequency['start_ghz']) <= low < high <= float(frequency['stop_ghz']):
+        raise ValueError('Mesh adaptation band exceeds simulation frequency range')
+    lines = [
+        'With MeshAdaption3D',
+        ' .SetType "'+('HighFrequencyTet' if solver_kind == 'fd-tet' else 'Time')+'"',
+        ' .SetAdaptionStrategy "'+('ExpertSystem' if solver_kind == 'fd-tet' else 'Energy')+'"',
+        ' .MinPasses '+str(minimum), ' .MaxPasses '+str(passes), ' .CellIncreaseFactor 0.5',
+        ' .MaxDeltaS '+str(delta), ' .NumberOfDeltaSChecks 2',
+        f' .SetFrequencyRange False, {low}, {high}', ' .ClearStopCriteria',
+        f' .AddSParameterStopCriterion False, {low}, {high}, {delta}, 2, '+('True' if broadband_check else 'False')]
+    if not broadband_check:
+        # Preserve the initial discrete-frequency adaptive mesh refinement. Only
+        # the additional, repeated broadband mesh checks are disabled.
+        lines.append(' .EnableInnerSParameterAdaptation True')
+    return '\n'.join([*lines, 'End With'])
+
+
+def _fd_port_settings_history(mesh):
+    """Optional FD port discretization controls; absence preserves CST defaults."""
+    settings = mesh.get('fd_port_settings')
+    if settings is None:
+        return ''
+    if not isinstance(settings, dict) or not settings:
+        raise ValueError('mesh.fd_port_settings must be a nonempty object')
+    allowed = {'propagation_constant_accuracy', 'propagation_constant_checks', 'match_3d_mesh'}
+    if set(settings) - allowed:
+        raise ValueError('Unknown mesh.fd_port_settings option')
+    if mesh.get('solver_kind', 'td') != 'fd-tet':
+        raise ValueError('mesh.fd_port_settings requires solver_kind fd-tet')
+    lines = []
+    if 'match_3d_mesh' in settings:
+        matches = settings['match_3d_mesh']
+        if not isinstance(matches, bool):
+            raise ValueError('match_3d_mesh must be a boolean')
+        lines.extend(['With FDSolver',
+                      ' .SetPortMeshMatches3DMeshTet '+('True' if matches else 'False'), 'End With'])
+    if 'propagation_constant_checks' in settings and 'propagation_constant_accuracy' not in settings:
+        raise ValueError('propagation_constant_checks requires propagation_constant_accuracy')
+    if 'propagation_constant_accuracy' in settings:
+        accuracy = settings['propagation_constant_accuracy']
+        if isinstance(accuracy, bool) or not isinstance(accuracy, (float, int)) or not math.isfinite(accuracy) or not 0 < accuracy < 1:
+            raise ValueError('propagation_constant_accuracy must be finite and between 0 and 1')
+        checks = settings.get('propagation_constant_checks', 2)
+        if isinstance(checks, bool) or not isinstance(checks, int) or not 1 <= checks <= 10:
+            raise ValueError('propagation_constant_checks must be an integer between 1 and 10')
+        # These controls belong to MeshAdaption3D, not FDSolver or the TD
+        # Solver.AccuracyAdaptivePortMeshing interface (relative line impedance).
+        lines.extend(['With MeshAdaption3D', ' .SetType "HighFrequencyTet"',
+                      ' .EnablePortPropagationConstantAdaptation True',
+                      ' .PropagationConstantAccuracy '+str(accuracy),
+                      ' .NumberOfPropConstChecks '+str(checks), 'End With'])
+    return '\n'.join(lines)
+
+
 def _build_project(project, job):
     antenna = job["antenna"]
     fixed = antenna["fixed"]
     geometry_recipe = antenna.get("geometry")
     if not geometry_recipe:
         raise ValueError("antenna.geometry is required for CST model generation")
+    if geometry_recipe.get('background') and any(
+            geometry_recipe['boundaries'].get(axis+side) != 'open'
+            for axis in ('x','y','z') for side in ('min','max')):
+        raise ValueError('A fixed calculation box requires plain open boundaries on all faces')
     frequency = job["frequency"]
     mesh = job["mesh"]
+    solver_kind = mesh.get('solver_kind', 'td')
+    if mesh.get('validation') and (solver_kind != 'fd-tet' or not mesh.get('mesh_adaptation')):
+        raise ValueError('Explicit mesh validation currently requires adaptive fd-tet HF settings')
+    if solver_kind not in ('td', 'fd-tet'):
+        raise ValueError('Unsupported configured solver_kind')
+    fd_tet_mesh_history = _fd_tet_mesh_history(mesh)
+    fd_port_history = _fd_port_settings_history(mesh)
     parameters = {str(name): float(value) for name, value in fixed.items()}
     parameters.update({str(name): float(value) for name, value in job["design"].items()})
     f_ref = 0.5 * (float(frequency["start_ghz"]) + float(frequency["stop_ghz"]))
@@ -422,6 +608,9 @@ def _build_project(project, job):
             "Create configured port {}".format(port.get("number", 1)),
             _port_history(port, parameters),
         )
+    if geometry_recipe.get('background'):
+        project.model3d.add_to_history('Configure fixed calculation box',
+            _background_history(geometry_recipe['background'], parameters))
 
     project.model3d.add_to_history(
         "Configure mesh",
@@ -448,6 +637,15 @@ def _build_project(project, job):
         ]
     )
     project.model3d.add_to_history("Configure time-domain solver", solver)
+    if solver_kind == 'fd-tet':
+        project.model3d.add_to_history('Configure frequency-domain solver', _frequency_solver_history(mesh, frequency))
+    if fd_tet_mesh_history:
+        project.model3d.add_to_history('Configure explicit tetrahedral mesh', fd_tet_mesh_history)
+    if mesh.get('mesh_adaptation') and mesh.get('adaptation_settings'):
+        project.model3d.add_to_history('Configure explicit mesh convergence',
+            _adaptation_history(mesh['adaptation_settings'], solver_kind, frequency))
+    if fd_port_history:
+        project.model3d.add_to_history('Configure explicit FD port discretization', fd_port_history)
 
 
 def _parse_touchstone(source, target, job):
@@ -514,8 +712,8 @@ def _solver_statistics(project_path):
     if not log_path.exists():
         return {}
     text = log_path.read_text(encoding="utf-8", errors="replace")
-    cells = re.findall(r"Number of mesh cells:\s*([0-9,]+)", text)
-    times = re.findall(r"Total solver time:\s*([0-9.]+)\s*s", text)
+    cells = re.findall(r"Number of mesh cells\s*:\s*([0-9,]+)", text)
+    times = re.findall(r"Total solver time(?: \(all cycles\))?\s*:\s*([0-9.]+)\s*s", text, re.I)
     result = {}
     if cells:
         result["mesh_cells"] = int(cells[-1].replace(",", ""))
@@ -539,6 +737,15 @@ def run_job(job_path, build_only=False):
     environment = None
     project = None
     try:
+        if job['mesh'].get('sampling_validation'):
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from shared.cst_evidence import validate_single_sweep_settings
+            sampling_settings = validate_single_sweep_settings(job['mesh']['sampling_validation'])
+            if job['mesh'].get('solver_kind') != 'fd-tet' or job['mesh'].get('validation'):
+                raise ValueError('Single-sweep sampling validation requires fd-tet and must be separate from strict validation')
+            low, high = sampling_settings['band_ghz']
+            if not float(job['frequency']['start_ghz']) <= low < high <= float(job['frequency']['stop_ghz']):
+                raise ValueError('Sampling validation band exceeds the simulation frequency range')
         import cst.interface
         from cst.post_processing.s_parameters import export_touchstone
 
@@ -546,9 +753,15 @@ def run_job(job_path, build_only=False):
         project = environment.new_mws()
         _build_project(project, job)
         project.save(str(project_path), include_results=True, allow_overwrite=True)
+        if job['antenna']['geometry'].get('background'):
+            parameters = {**job['antenna']['fixed'], **job['design']}
+            status['calculation_box'] = _verify_calculation_box(
+                project, job['antenna']['geometry'], parameters, output_dir)
         result_points = 0
         if not build_only:
+            solver_started = time.perf_counter()
             solver_result = project.model3d.run_solver()
+            solver_seconds = time.perf_counter()-solver_started
             if solver_result is False:
                 raise RuntimeError("CST solver returned False")
             project.save(str(project_path), include_results=True, allow_overwrite=True)
@@ -564,6 +777,25 @@ def run_job(job_path, build_only=False):
             )
             result_points = _parse_touchstone(touchstone_path, output_dir / "s11.csv", job)
             status.update(_solver_statistics(project_path))
+            if 'solver_seconds' in status:
+                status['solver_log_seconds'] = status['solver_seconds']
+            status['solver_seconds'] = solver_seconds
+            status['solver_seconds_source'] = 'CST_run_solver_wall_time_including_all_adaptation_passes'
+            if job['mesh'].get('validation'):
+                # Import only for the explicit gate; preserve the legacy worker
+                # interface and keep CST Python independent of desktop packages.
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                from shared.cst_evidence import validate_saved_cst_mesh
+                status['electromagnetic_validation'] = validate_saved_cst_mesh(
+                    project_path, job['mesh']['validation'])
+                if not status['electromagnetic_validation']['approved']:
+                    raise RuntimeError('CST solved but electromagnetic mesh validation failed; retain raw results, exclude from training')
+            if job['mesh'].get('sampling_validation'):
+                from shared.cst_evidence import validate_single_sweep_saved_cst
+                status['sampling_validation'] = validate_single_sweep_saved_cst(
+                    project_path, job['mesh']['sampling_validation'], job['mesh'].get('adaptation_settings', {}))
+                if not status['sampling_validation']['approved']:
+                    raise RuntimeError('CST single-sweep sampling checks failed; retain raw results, exclude from training')
         status.update(
             {
                 "status": "built" if build_only else "completed",

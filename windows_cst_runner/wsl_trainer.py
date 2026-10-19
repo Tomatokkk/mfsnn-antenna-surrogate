@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import pandas as pd
+import numpy as np
+
+from shared.config import independent_test_required
 
 
 def validate_training_datasets(config: dict, dataset_dir: Path) -> dict[str, int]:
@@ -20,8 +23,9 @@ def validate_training_datasets(config: dict, dataset_dir: Path) -> dict[str, int
     expected_designs = {
         "lf_dataset.csv": int(config["sampling"]["lf_designs"]),
         "hf_dataset.csv": int(config["sampling"]["hf_designs"]),
-        "test_dataset.csv": int(config["sampling"]["test_designs"]),
     }
+    if independent_test_required(config):
+        expected_designs["test_dataset.csv"] = int(config["sampling"]["test_designs"])
     required = {"design_id", *variables, "frequency", "ReS11", "ImS11"}
     summary = {}
     for filename, expected_count in expected_designs.items():
@@ -34,6 +38,8 @@ def validate_training_datasets(config: dict, dataset_dir: Path) -> dict[str, int
             raise ValueError(f"{filename} 缺少列：{sorted(missing)}")
         if frame[list(required)].isna().any().any():
             raise ValueError(f"{filename} 包含空值，不能训练")
+        if not np.isfinite(frame[list(required-{"design_id"})].to_numpy(float)).all():
+            raise ValueError(f"{filename} 包含非有限数值，不能训练")
         design_count = int(frame["design_id"].nunique())
         if design_count != expected_count:
             raise ValueError(

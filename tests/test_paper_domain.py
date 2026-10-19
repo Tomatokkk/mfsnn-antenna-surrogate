@@ -42,6 +42,22 @@ class TestPaperFGSA(unittest.TestCase):
         self.assertFalse(result.informative)
         self.assertEqual(result.retained, 4)
 
+    def test_protected_designs_extend_plane_instead_of_projecting_designs(self):
+        rng = np.random.default_rng(21)
+        x = rng.uniform(size=(80, 4))
+        bounds = {f"p{i}": (0., 1.) for i in range(4)}
+        result = analyze_fgsa(x, x[:, 0]+.1*x[:, 1], bounds)
+        protected = x[[3, 17]]
+        original = result.space(dimensions=1)
+        self.assertFalse(original.contains(protected).all())
+        extended = result.space(dimensions=1, protected_points=protected)
+        self.assertTrue(extended.contains(protected).all())
+        self.assertLessEqual(extended.dimensions, 3)
+        np.testing.assert_allclose(extended.matrix[:, 0], original.matrix[:, 0])
+        np.testing.assert_allclose(extended.decode(extended.encode(protected)), protected, atol=1e-12)
+        with self.assertRaisesRegex(ValueError, "bounds"):
+            result.space(protected_points=np.full((1, 4), 2.))
+
     def test_invalid_observations_are_rejected(self):
         x = np.array([[0., 0.], [0., 0.], [1., 1.]])
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -97,6 +113,12 @@ class TestCoupledDomain(unittest.TestCase):
         result = confine_domain(space, points, np.zeros(50), target=-10)
         self.assertFalse(result.report["confinement_applied"])
         self.assertEqual(result.space.to_dict(), space.to_dict())
+        protected = np.zeros(len(points), dtype=bool)
+        protected[:2] = True
+        result = confine_domain(space, points, np.zeros(50), target=-30, protected=protected)
+        self.assertFalse(result.report["confinement_applied"])
+        self.assertFalse(result.report["quality_is_target_feasible"])
+        self.assertTrue(result.space.contains(points[protected]).all())
         result = confine_domain(space, points[:2], [-12., -13.])
         self.assertEqual(result.report["fallback_reason"], "too_few_quality_samples")
 
@@ -107,6 +129,20 @@ class TestCoupledDomain(unittest.TestCase):
         self.assertTrue(result.report["confinement_applied"])
         self.assertFalse(result.report["quality_is_target_feasible"])
         self.assertEqual(result.report["target_passed_count"], 0)
+
+    def test_pca_cannot_remove_protected_observation_that_misses_target(self):
+        space = self.space()
+        points, _ = space.sample(100, 55)
+        scores = np.linspace(-20., -1., len(points))
+        protected = np.zeros(len(points), dtype=bool)
+        protected[-1] = True
+        result = confine_domain(space, points, scores, target=-15., protected=protected)
+        self.assertTrue(result.report["confinement_applied"])
+        self.assertTrue(result.space.contains(points[protected]).all())
+        self.assertFalse(result.report["quality_is_target_feasible"])
+        self.assertEqual(result.report["protected_count"], 1)
+        self.assertFalse(result.samples.target_passed.iloc[-1])
+        self.assertTrue(result.samples.selected.iloc[-1])
 
     def test_tampered_or_outdated_config_is_rejected(self):
         space = self.space()

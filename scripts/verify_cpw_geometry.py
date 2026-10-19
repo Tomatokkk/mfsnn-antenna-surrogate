@@ -17,6 +17,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--job', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--exact', action='store_true',
+                        help='Verify the complete source design without replacing any parameter')
     args = parser.parse_args()
     job = json.loads(Path(args.job).read_text(encoding='utf-8'))
     output = Path(args.output).resolve()
@@ -26,6 +28,8 @@ def main():
         'small_extreme': dict(Rx=5, Ry=5, Gx=6, Gy=6, H1=5.5, w1=2, w0=1.2, g=.15),
         'large_feasible': dict(Rx=15.5, Ry=12, Gx=11, Gy=8, H1=8.5, w1=4, w0=2, g=.55),
     }
+    if args.exact:
+        cases = {job['task_id']: copy.deepcopy(job['design'])}
     import cst.interface
     environment = cst.interface.DesignEnvironment.new()
     report = {}
@@ -34,7 +38,7 @@ def main():
             case = output / name
             case.mkdir()
             current = copy.deepcopy(job)
-            current['design'] = design
+            current['design'] = {**job['design'], **design}
             validator = design_validator({'antenna': current['antenna']})
             if validator and not validator(design):
                 raise ValueError('Invalid pilot geometry: ' + name)

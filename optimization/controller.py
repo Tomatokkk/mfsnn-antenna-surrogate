@@ -40,6 +40,9 @@ class OptimizationController:
     ):
         self.config = config
         self.surrogate = surrogate
+        if surrogate.metadata.get("fidelity") is not None:
+            from windows_cst_runner.wsl_predictor import validate_model_config
+            validate_model_config(surrogate.metadata, config)
         self.settings = settings
         self.event_callback = event_callback or (lambda _event, _payload: None)
         self.campaign_controller_factory = campaign_controller_factory
@@ -89,8 +92,9 @@ class OptimizationController:
                 continue
             found = True
             digest.update(name.encode("utf-8"))
-            digest.update(str(path.stat().st_size).encode("ascii"))
-            digest.update(str(path.stat().st_mtime_ns).encode("ascii"))
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024*1024), b""):
+                    digest.update(chunk)
         return digest.hexdigest() if found else "not_available"
 
     def _save_config(self) -> None:
@@ -146,14 +150,22 @@ class OptimizationController:
 
     def _save_optimization_result(self, result: OptimizationResult) -> None:
         history_records = []
+        from shared.affine_domain import AffineDomain
+        domain_data = self.surrogate.metadata.get("model_domain")
+        domain = AffineDomain.from_dict(domain_data) if domain_data else None
         for state in result.pso_result.history:
             parameters = dict(result.settings.baseline_parameters)
-            parameters.update(
-                {
-                    name: float(value)
-                    for name, value in zip(result.settings.parameter_bounds, state.best_position)
-                }
-            )
+            latent = {}
+            if domain is not None:
+                parameters.update(domain.parameter_dict(state.best_position))
+                latent = {f"latent_z{i+1}": float(value) for i, value in enumerate(state.best_position)}
+            else:
+                parameters.update(
+                    {
+                        name: float(value)
+                        for name, value in zip(result.settings.parameter_bounds, state.best_position)
+                    }
+                )
             history_records.append(
                 {
                     "iteration": state.iteration,
@@ -162,6 +174,7 @@ class OptimizationController:
                     "mean_fitness": state.mean_fitness,
                     "evaluations": state.evaluations,
                     **parameters,
+                    **latent,
                 }
             )
         pd.DataFrame(history_records).to_csv(self.output_dir / "pso_history.csv", index=False)
@@ -171,6 +184,8 @@ class OptimizationController:
         target_reached = result.best.worst_s11_db <= result.settings.objective.target_s11_db
         best_payload = {
             "parameters": result.best.parameters,
+            "complete_parameters": {**self.config["antenna"].get("fixed", {}), **result.best.parameters},
+            "fidelity_settings": self.config["fidelity"],
             "fitness": result.best.fitness,
             "predicted_worst_s11_db": result.best.worst_s11_db,
             "target_s11_db": result.settings.objective.target_s11_db,
@@ -255,6 +270,10 @@ class OptimizationController:
                 job = json.loads(job_path.read_text(encoding="utf-8"))
                 if str(job.get("fidelity")) != "hf":
                     continue
+                if (job.get("antenna") != self.config["antenna"]
+                        or job.get("mesh") != self.config["fidelity"]["hf"]
+                        or job.get("frequency") != self.config["frequency"]):
+                    continue
                 design = job.get("design", {})
                 if any(
                     name not in design or abs(float(design[name]) - float(value)) > 1e-8
@@ -274,7 +293,7 @@ class OptimizationController:
     def _training_best(self) -> Optional[tuple[str, Dict, Dict]]:
         dataset_dir = initialize_workspace(self.config)["datasets"]
         objective = S11Objective(self.settings.objective)
-        for filename in ("test_dataset.csv", "hf_dataset.csv"):
+        for filename in ("hf_dataset.csv",):
             path = dataset_dir / filename
             if not path.exists():
                 continue
@@ -342,12 +361,19 @@ class OptimizationController:
             )
         cst_db = self._interpolate(cst_response, prediction_frequency)
         objective = S11Objective(self.settings.objective)
-        cst_aligned = build_s11_response(
-            prediction_frequency,
-            np.interp(prediction_frequency, cst_response["frequency"], cst_response["re_s11"]),
-            np.interp(prediction_frequency, cst_response["frequency"], cst_response["im_s11"]),
-        )
-        cst_evaluation = objective.evaluate(cst_aligned)
+        raw_frequency = cst_response["frequency"]
+        hf_frequency = np.unique(np.r_[self.settings.objective.start_ghz,
+            raw_frequency[(raw_frequency > self.settings.objective.start_ghz)
+                          & (raw_frequency < self.settings.objective.stop_ghz)],
+            self.settings.objective.stop_ghz])
+        hf_band = build_s11_response(hf_frequency,
+            np.interp(hf_frequency, raw_frequency, cst_response["re_s11"]),
+            np.interp(hf_frequency, raw_frequency, cst_response["im_s11"]))
+        # Acceptance must retain every real HF point. The aligned prediction
+        # grid is useful for errors/overlays, but may hide an HF peak.
+        cst_evaluation = objective.evaluate(cst_response)
+        if not np.isfinite(cst_evaluation.fitness):
+            raise ValueError("CST HF response is invalid or does not cover the complete target band")
         pred_evaluation = objective.evaluate(candidate.response)
         pred_bandwidth, pred_ranges = maximum_contiguous_bandwidth(
             prediction_frequency,
@@ -355,15 +381,19 @@ class OptimizationController:
             self.settings.objective.target_s11_db,
         )
         cst_bandwidth, cst_ranges = maximum_contiguous_bandwidth(
-            prediction_frequency, cst_db, self.settings.objective.target_s11_db
+            hf_frequency, hf_band["s11_db"], self.settings.objective.target_s11_db
         )
+        comparison_frequency = np.unique(np.r_[prediction_frequency, hf_frequency])
+        comparison_hf = build_s11_response(comparison_frequency,
+            np.interp(comparison_frequency, raw_frequency, cst_response["re_s11"]),
+            np.interp(comparison_frequency, raw_frequency, cst_response["im_s11"]))
         comparison = pd.DataFrame(
             {
-                "frequency": prediction_frequency,
-                "mfsnn_optimized_s11_db": candidate.response["s11_db"],
-                "cst_hf_optimized_s11_db": cst_db,
+                "frequency": comparison_frequency,
+                "mfsnn_optimized_s11_db": self._interpolate(candidate.response, comparison_frequency),
+                "cst_hf_optimized_s11_db": comparison_hf["s11_db"],
                 "before_mfsnn_s11_db": self._interpolate(
-                    self.result.baseline.response, prediction_frequency
+                    self.result.baseline.response, comparison_frequency
                 ),
             }
         )
@@ -373,14 +403,14 @@ class OptimizationController:
                 baseline_cst["frequency"], baseline_cst["ReS11"], baseline_cst["ImS11"]
             )
             comparison["original_cst_s11_db"] = self._interpolate(
-                baseline_response, prediction_frequency
+                baseline_response, comparison_frequency
             )
         training_best = self._training_best()
         training_best_payload = None
         if training_best is not None:
             design_id, parameters, response = training_best
             comparison["training_dataset_best_s11_db"] = self._interpolate(
-                response, prediction_frequency
+                response, comparison_frequency
             )
             training_best_payload = {"design_id": design_id, "parameters": parameters}
         comparison.to_csv(self.output_dir / "comparison.csv", index=False)
@@ -390,6 +420,7 @@ class OptimizationController:
         metrics = {
             "candidate_rank": rank,
             "optimized_parameters": candidate.parameters,
+            "complete_optimized_parameters": {**self.config["antenna"].get("fixed", {}), **candidate.parameters},
             "predicted_worst_s11_db": pred_evaluation.worst_s11_db,
             "cst_worst_s11_db": cst_evaluation.worst_s11_db,
             "worst_s11_prediction_error_db": (
@@ -403,6 +434,9 @@ class OptimizationController:
             "cst_matching_ranges_ghz": cst_ranges,
             "target_s11_db": self.settings.objective.target_s11_db,
             "target_reached": target_reached,
+            "acceptance_grid": "all_native_hf_points_in_target_band_with_endpoints",
+            "hf_acceptance_points": cst_evaluation.matching_points,
+            "continuous_band_certified": False,
             "status": "PASS" if target_reached else "FAIL",
             "cst_elapsed_seconds": elapsed,
             "cst_solver_seconds": status.get("solver_seconds"),

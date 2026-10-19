@@ -1,6 +1,8 @@
+import copy
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import pandas as pd
@@ -8,7 +10,7 @@ import torch
 
 from linux_mfsnn_trainer.pipeline import INPUT_COLUMNS, inspect_model_checkpoint
 from mfsnn.models import MFSNN
-from shared.campaign import build_campaign
+from shared.campaign import build_campaign, completed_job_status, combine_results
 from shared.config import (
     DEFAULT_CONFIG,
     apply_parameter_selection,
@@ -25,6 +27,11 @@ from windows_cst_runner.cst_worker import (
     _mesh_history,
     _parse_touchstone,
     _port_history,
+    _frequency_solver_history,
+    _fd_tet_mesh_history,
+    _adaptation_history,
+    _background_history,
+    _fd_port_settings_history,
 )
 from windows_cst_runner.wsl_predictor import (
     WSLModelPredictor,
@@ -35,6 +42,215 @@ from windows_cst_runner.wsl_predictor import (
 
 
 class TestCampaign(unittest.TestCase):
+    def test_explicit_tetrahedral_mesh_sizing_is_opt_in_and_solver_specific(self):
+        self.assertEqual(_fd_tet_mesh_history({'solver_kind': 'fd-tet'}), '')
+        self.assertEqual(_fd_tet_mesh_history({}), '')
+        settings = {'steps_per_box_near': 24, 'steps_per_box_far': 16}
+        mesh = {'solver_kind': 'fd-tet', 'fd_tet_mesh': settings}
+        history = _fd_tet_mesh_history(mesh)
+        self.assertEqual(history, '\n'.join([
+            'With Mesh', ' .MeshType "Tetrahedral"',
+            'End With', 'With MeshSettings', ' .SetMeshType "Tet"', ' .Set "Version", 1%',
+            ' .Set "StepsPerBoxNear", "24"', ' .Set "StepsPerBoxFar", "16"',
+            ' .Set "ModelBoxDescrNear", "maxedge"', ' .Set "ModelBoxDescrFar", "maxedge"',
+            ' .Set "UseMaxStepAbsolute", "0"', ' .Set "MaxStepNear", "0"',
+            ' .Set "MaxStepFar", "0"', ' .Set "UseSameNearToAndFarFrom", "0"', 'End With']))
+        self.assertNotIn('CellsPerWavelengthPolicy', history)
+        self.assertNotIn('StepsPerWavelengthTet', history)
+        with self.assertRaisesRegex(ValueError, 'solver_kind fd-tet'):
+            _fd_tet_mesh_history({'fd_tet_mesh': settings})
+        for bad in ({}, [], {**settings, 'unknown': 1}, {'steps_per_box_near': 24},
+                    {'steps_per_wavelength': 8, 'minimum_steps': 12}):
+            with self.subTest(settings=bad), self.assertRaises(ValueError):
+                _fd_tet_mesh_history({'solver_kind': 'fd-tet', 'fd_tet_mesh': bad})
+        for name in settings:
+            for value in (True, False, 0, -1, float('nan'), float('inf'), '8', None):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    _fd_tet_mesh_history({'solver_kind': 'fd-tet',
+                                          'fd_tet_mesh': {**settings, name: value}})
+
+    def test_fixed_box_compensates_cst_structure_box_including_port_extents(self):
+        history = _background_history({'calculation_box': {
+            'x': [-40.,40.], 'y': [0,80.], 'z': [-25.,27.]}}, {})
+        self.assertIn('Boundary.GetStructureBox', history)
+        self.assertIn('bgzmin = cbzmin-(-25)', history)
+        self.assertIn('bgzmax = (27)-cbzmax', history)
+        self.assertIn('.ZmaxSpace bgzmax', history)
+        self.assertIn('Port/model exceeds fixed box', history)
+        with self.assertRaises(ValueError):
+            _background_history({'calculation_box': {'x':[0,0], 'y':[0,2], 'z':[-2,2]}}, {})
+
+    def test_retry_archives_complete_prior_project_and_refuses_foreign_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config('configs/antenna1_smoke.json')
+            config['project']['workspace'] = directory
+            controller = CampaignController(config, log_callback=lambda _: None)
+            folder = controller.layout['cst_jobs']/'preserved_attempt'
+            result = folder/'model/Result'
+            result.mkdir(parents=True)
+            (folder/'model.cst').write_bytes(b'prior-project')
+            (result/'output.txt').write_text('prior-native-log')
+            (folder/'s11.csv').write_text('prior-curve')
+            archived = controller._archive_previous_attempt(folder)
+            self.assertFalse(folder.exists())
+            self.assertEqual((archived/'model.cst').read_bytes(), b'prior-project')
+            self.assertEqual((archived/'model/Result/output.txt').read_text(), 'prior-native-log')
+            self.assertEqual((archived/'s11.csv').read_text(), 'prior-curve')
+            with self.assertRaises(ValueError):
+                controller._archive_previous_attempt(Path(directory)/'unrelated')
+
+    def test_candidate_and_calibration_caches_reject_changed_job_despite_completed_status(self):
+        # Explicit local CST fixture, no solver is launched by this test.
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config('configs/antenna1_smoke.json')
+            config['project']['workspace'] = directory
+            controller = CampaignController(config, log_callback=lambda _: None)
+            executed = []
+            def fake_worker(task):
+                executed.append(task['task_id'])
+                folder = controller.layout['cst_jobs']/task['task_id']
+                folder.mkdir(exist_ok=True)
+                (folder/'job.json').write_text(json.dumps(controller._job(task)))
+                pd.DataFrame({'frequency': [3.1, 7., 10.6], 'ReS11': [.3, .1, -.2],
+                              'ImS11': [.1, -.1, .2]}).to_csv(folder/'s11.csv', index=False)
+                status = {'status': 'completed', 'mesh_cells': 6000 if task['fidelity']=='hf' else 1000,
+                          'solver_seconds': 6. if task['fidelity']=='hf' else 1.}
+                (folder/'status.json').write_text(json.dumps(status))
+                return status
+            with patch.object(controller, 'doctor'), patch.object(controller, 'require_model_approval'), \
+                    patch.object(controller, '_run_one', side_effect=fake_worker):
+                parameters = {name: spec['value'] for name,spec in parameter_catalog(config).items()
+                              if spec['selected']}
+                first = controller.validate_prediction(parameters)
+                controller.validate_prediction(parameters)
+                self.assertEqual(len(executed), 1)
+                job_path = controller.layout['cst_jobs']/first['task_id']/'job.json'
+                job = json.loads(job_path.read_text())
+                job['mesh']['ratio_limit'] += 1
+                job_path.write_text(json.dumps(job))
+                controller.validate_prediction(parameters)
+                self.assertEqual(len(executed), 2)
+                controller.calibrate_fidelity()
+                controller.calibrate_fidelity()
+                self.assertEqual(len(executed), 4)
+                job_path = controller.layout['cst_jobs']/controller._calibration_tasks()[1]['task_id']/'job.json'
+                job = json.loads(job_path.read_text())
+                job['design']['Rx'] += .001
+                job_path.write_text(json.dumps(job))
+                controller.calibrate_fidelity()
+                self.assertEqual(len(executed), 5)
+
+    def test_leftover_csv_or_changed_mesh_is_not_a_completed_reusable_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config("configs/antenna1_smoke.json")
+            config['project']['workspace'] = directory
+            controller = CampaignController(config)
+            task = build_campaign(config).iloc[0].to_dict()
+            folder = controller.layout['cst_jobs']/str(task['task_id'])
+            folder.mkdir()
+            (folder/'s11.csv').write_text('frequency,ReS11,ImS11\n3.1,0.1,0\n', encoding='utf-8')
+            (folder/'job.json').write_text(json.dumps(controller._job(task)), encoding='utf-8')
+            self.assertIsNone(completed_job_status(config, task))
+            for state in ('running', 'failed', 'completed'):
+                (folder/'status.json').write_text(json.dumps({'status': state}), encoding='utf-8')
+                self.assertEqual(completed_job_status(config, task) is not None, state == 'completed')
+            job = json.loads((folder/'job.json').read_text())
+            job['mesh']['lines_per_wavelength'] += 1
+            (folder/'job.json').write_text(json.dumps(job), encoding='utf-8')
+            self.assertIsNone(completed_job_status(config, task))
+            with self.assertRaisesRegex(ValueError, '拒绝合并'):
+                combine_results(config, [task])
+
+    def test_lf_refinement_reuses_exact_hf_identity_and_preserves_failed_pair(self):
+        # CST is replaced by a fixture; this tests cache identities, not EM accuracy.
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config('configs/antenna1_smoke.json')
+            config['project']['workspace'] = directory
+            controller = CampaignController(config, log_callback=lambda _: None)
+            original_lf_lines = config['fidelity']['lf']['lines_per_wavelength']
+            executed = []
+
+            def fake_worker(task):
+                executed.append(task['task_id'])
+                folder = controller.layout['cst_jobs'] / task['task_id']
+                folder.mkdir(exist_ok=True)
+                (folder / 'job.json').write_text(json.dumps(controller._job(task)))
+                coarse = (task['fidelity'] == 'lf' and
+                          config['fidelity']['lf']['lines_per_wavelength'] == original_lf_lines)
+                pd.DataFrame({'frequency': [3.1, 7., 10.6],
+                              'ReS11': [.3, -.2, .1] if coarse else [.3, .1, -.2],
+                              'ImS11': [.1, .2, -.1] if coarse else [.1, -.1, .2]}
+                             ).to_csv(folder / 's11.csv', index=False)
+                status = {'status': 'completed',
+                          'mesh_cells': 6000 if task['fidelity'] == 'hf' else 1000,
+                          'solver_seconds': 6. if task['fidelity'] == 'hf' else 1.}
+                (folder / 'status.json').write_text(json.dumps(status))
+                return status
+
+            with patch.object(controller, 'doctor'), patch.object(controller, 'require_model_approval'), \
+                    patch.object(controller, '_run_one', side_effect=fake_worker):
+                original = controller.calibrate_fidelity()
+                self.assertFalse(original['passed'])
+                original_report_bytes = controller.calibration_path.read_bytes()
+                original_pair_bytes = (controller.layout['calibration'] / 'paired_s11.csv').read_bytes()
+                original_hf_job = (controller.layout['cst_jobs'] / original['hf_task_id'] / 'job.json')
+                original_hf_bytes = original_hf_job.read_bytes()
+
+                config['fidelity']['lf']['lines_per_wavelength'] += 4
+                refined = controller.calibrate_fidelity()
+                self.assertTrue(refined['passed'])
+                self.assertEqual(len(executed), 3)  # Only the new LF was calculated.
+                self.assertEqual(refined['hf_task_id'], original['hf_task_id'])
+                self.assertNotEqual(refined['lf_task_id'], original['lf_task_id'])
+                self.assertEqual(original_hf_job.read_bytes(), original_hf_bytes)
+                self.assertEqual(refined['calibration_fingerprint'], controller.calibration_fingerprint())
+                self.assertTrue(refined['task_sources']['hf']['reused'])
+                archive = Path(refined['previous_report_archive'])
+                self.assertEqual((archive / 'fidelity_calibration.json').read_bytes(), original_report_bytes)
+                self.assertEqual((archive / 'paired_s11.csv').read_bytes(), original_pair_bytes)
+                self.assertEqual(Path(refined['task_sources']['hf']['source_report_path']),
+                                 archive / 'fidelity_calibration.json')
+
+                # Reverting the LF profile can find its original task in history.
+                config['fidelity']['lf']['lines_per_wavelength'] = original_lf_lines
+                reverted = controller.calibrate_fidelity()
+                self.assertEqual(len(executed), 3)
+                self.assertEqual(reverted['lf_task_id'], original['lf_task_id'])
+                self.assertFalse(reverted['passed'])
+
+                # A forced pair is recalculated with the requested current IDs.
+                forced = controller.calibrate_fidelity(force=True)
+                self.assertEqual(len(executed), 5)
+                self.assertFalse(forced['task_sources']['lf']['reused'])
+                self.assertFalse(forced['task_sources']['hf']['reused'])
+
+                # A changed HF numerical recipe cannot be accepted from history.
+                config['fidelity']['hf']['ratio_limit'] += 1
+                changed_hf = controller.calibrate_fidelity()
+                self.assertEqual(len(executed), 6)
+                self.assertNotEqual(changed_hf['hf_task_id'], original['hf_task_id'])
+                self.assertFalse(changed_hf['task_sources']['hf']['reused'])
+
+    def test_new_hf_protocol_cannot_reuse_completed_without_em_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config('configs/antenna1_smoke.json')
+            config['project']['workspace'] = directory
+            config['fidelity']['hf']['validation'] = {'max_delta_s': .001, 'band_ghz': [3.1, 10.6]}
+            controller = CampaignController(config)
+            task = build_campaign(config).query("fidelity == 'hf'").iloc[0].to_dict()
+            folder = controller.layout['cst_jobs']/task['task_id']
+            folder.mkdir()
+            (folder/'job.json').write_text(json.dumps(controller._job(task)))
+            (folder/'s11.csv').write_text('frequency,ReS11,ImS11\n3.1,.1,0\n')
+            (folder/'status.json').write_text(json.dumps({'status': 'completed'}))
+            self.assertIsNone(completed_job_status(config, task))
+            report_path = folder/'evidence.json'
+            report_path.write_text('{}')
+            status = {'status': 'completed', 'electromagnetic_validation': {
+                'approved': True, 'report_path': str(report_path)}}
+            (folder/'status.json').write_text(json.dumps(status))
+            self.assertIsNotNone(completed_job_status(config, task))
+
     def test_manifest_contains_separate_fidelity_and_test_tasks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -173,6 +389,158 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
         with self.assertRaises(ValueError):
             _evaluate("__import__('os').system('whoami')", {})
 
+    def test_explicit_port_boundary_and_shield_preserve_legacy_defaults(self):
+        port = {"x": [-1, 1], "y": [0, 0], "z": [-1, 1]}
+        self.assertIn('.PortOnBound False', _port_history(port, {}))
+        self.assertNotIn('.Shield', _port_history(port, {}))
+        port.update(on_boundary=True, shield="PMC")
+        history = _port_history(port, {})
+        self.assertIn('.PortOnBound True', history)
+        self.assertIn('.Shield "PMC"', history)
+        port['shield'] = 'invalid'
+        with self.assertRaises(ValueError):
+            _port_history(port, {})
+
+    def test_port_reference_plane_defaults_to_zero_and_supports_finite_expressions(self):
+        port = {'x': [-1, 1], 'y': [-20, -20], 'z': [-1, 1]}
+        self.assertIn('.ReferencePlaneDistance "0"', _port_history(port, {}))
+        port['reference_plane_distance'] = '-feed_extension_mm'
+        self.assertIn('.ReferencePlaneDistance "-20"', _port_history(port, {'feed_extension_mm': 20}))
+        for value in (True, float('nan'), float('inf'), 'missing_parameter', '__import__("os")'):
+            port['reference_plane_distance'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _port_history(port, {})
+
+    @staticmethod
+    def _feed_extension_source_job():
+        antenna = copy.deepcopy(load_config('configs/antenna1_smoke.json')['antenna'])
+        geometry = antenna['geometry']
+        for axis in ('x', 'y', 'z'):
+            for side in ('min', 'max'):
+                geometry['boundaries'][axis+side] = 'open'
+        geometry['ports'][0]['on_boundary'] = True
+        geometry['background'] = {'calculation_box': {
+            'x': [-40, 40], 'y': [0, 80], 'z': [-25, 27]}}
+        return {'antenna': antenna, 'design': {'Rx': 10.25, 'Ry': 10.25, 'Gx': 8.5, 'Gy': 8.5},
+                'mesh': {'solver_kind': 'fd-tet'}}
+
+    def test_feed_fixture_extends_only_known_lower_edges_and_retains_core_parameters(self):
+        from scripts.diagnose_cpw_port import _extend_cpw_feed
+        job = self._feed_extension_source_job()
+        original = copy.deepcopy(job)
+        fixture = _extend_cpw_feed(job, 20)
+        self.assertEqual(fixture['complete_original_core_parameters'], {
+            **original['antenna']['fixed'], **original['design']})
+        self.assertEqual(len(fixture['complete_original_core_parameters']), 16)
+        self.assertAlmostEqual(fixture['actual_total_board_length_mm'], 64.3)
+        self.assertEqual(job['antenna']['geometry']['materials'], original['antenna']['geometry']['materials'])
+        self.assertEqual(job['design'], original['design'])
+        parameters = {**job['antenna']['fixed'], **job['design']}
+        operations = copy.deepcopy(job['antenna']['geometry']['operations'])
+        for op in operations:
+            if op.get('name') in ('substrate', 'feed_strip'):
+                self.assertEqual(_evaluate(op['y'][0], parameters), -20)
+                op['y'][0] = 0
+            elif op.get('name') in ('left_ground', 'right_ground'):
+                for point in op['points'][:2]:
+                    self.assertEqual(_evaluate(point[1], parameters), -20)
+                    point[1] = 0
+        self.assertEqual(operations, original['antenna']['geometry']['operations'])
+        port = job['antenna']['geometry']['ports'][0]
+        self.assertEqual([_evaluate(v, parameters) for v in port['y']], [-20, -20])
+        self.assertEqual(_evaluate(port['reference_plane_distance'], parameters), -20)
+        self.assertEqual(_evaluate(job['antenna']['geometry']['background']['calculation_box']['y'][0], parameters), -20)
+        self.assertIn('.ReferencePlaneDistance "-20"', _port_history(port, parameters))
+        self.assertNotEqual(job['antenna']['physics_revision'], original['antenna']['physics_revision'])
+        self.assertTrue(fixture['physical_geometry_differs_from_unextended_antenna'])
+        self.assertTrue(fixture['may_not_reuse_unextended_training_labels'])
+        self.assertIn('not asserted', fixture['deembedding_scope'])
+
+    def test_feed_fixture_rejects_bad_length_or_layout_without_mutation(self):
+        from scripts.diagnose_cpw_port import _extend_cpw_feed
+        for length in (float('nan'), float('inf'), True, 0, -1, 50.001):
+            job = self._feed_extension_source_job()
+            before = copy.deepcopy(job)
+            with self.subTest(length=length), self.assertRaises(ValueError):
+                _extend_cpw_feed(job, length)
+            self.assertEqual(job, before)
+        for change in ('name', 'upper_point', 'port_y', 'solver', 'background'):
+            job = self._feed_extension_source_job()
+            if change == 'name':
+                job['antenna']['geometry']['operations'][0]['name'] = 'unknown_substrate'
+            elif change == 'upper_point':
+                job['antenna']['geometry']['operations'][1]['points'][2][1] = 'Gy+H1+1'
+            elif change == 'port_y':
+                job['antenna']['geometry']['ports'][0]['y'] = [1, 1]
+            elif change == 'solver':
+                job['mesh']['solver_kind'] = 'td'
+            else:
+                del job['antenna']['geometry']['background']
+            before = copy.deepcopy(job)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                _extend_cpw_feed(job, 20)
+            self.assertEqual(job, before)
+
+    def test_feed_fixture_cli_rejects_invalid_dependencies_before_source_read(self):
+        from scripts.diagnose_cpw_port import main
+        from io import StringIO
+        for options in (['--feed-extension-mm', '20'],
+                        ['--feed-extension-mm', '20', '--solver-kind', 'fd-tet', '--feed-boundary'],
+                        ['--feed-extension-mm', 'nan', '--solver-kind', 'fd-tet', '--feed-boundary', '--air-clearance-mm', '24.177'],
+                        ['--build-only', '--full']):
+            with self.subTest(options=options), patch('sys.argv', [
+                    'diagnose_cpw_port.py', '--job', 'missing-source-job.json',
+                    '--output', 'must-not-create-output', *options]), patch('sys.stderr', StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+                self.assertEqual(stopped.exception.code, 2)
+
+    def test_frequency_solver_configuration_and_adaptation_band_are_explicit(self):
+        frequency = {'start_ghz': 2., 'stop_ghz': 12., 'export_points': 1001}
+        history = _frequency_solver_history({'mesh_adaptation': True}, frequency)
+        self.assertIn('.NormingImpedance 50', history)
+        self.assertIn('.AutoNormImpedance True', history)
+        self.assertIn('.SetNumberOfResultDataSamples 1001', history)
+        settings = {'max_passes': 10, 'max_delta_s': .0003, 'band_ghz': [3.1, 10.6]}
+        self.assertIn('HighFrequencyTet', _adaptation_history(settings, 'fd-tet', frequency))
+        settings['band_ghz'] = [1., 12.]
+        with self.assertRaisesRegex(ValueError, 'frequency range'):
+            _adaptation_history(settings, 'fd-tet', frequency)
+
+    def test_fd_port_discretization_is_optional_and_uses_correct_vba_objects(self):
+        self.assertEqual(_fd_port_settings_history({}), '')
+        history = _fd_port_settings_history({'solver_kind': 'fd-tet', 'fd_port_settings': {
+            'propagation_constant_accuracy': .0001, 'propagation_constant_checks': 2,
+            'match_3d_mesh': True}})
+        self.assertIn('With FDSolver\n .SetPortMeshMatches3DMeshTet True\nEnd With', history)
+        self.assertIn('With MeshAdaption3D\n .SetType "HighFrequencyTet"', history)
+        self.assertIn('.EnablePortPropagationConstantAdaptation True', history)
+        self.assertIn('.PropagationConstantAccuracy 0.0001', history)
+        self.assertIn('.NumberOfPropConstChecks 2', history)
+        self.assertNotIn('Solver.AccuracyAdaptivePortMeshing', history)
+        for settings in ({}, {'unknown': 1}, {'propagation_constant_accuracy': float('nan')},
+                         {'propagation_constant_accuracy': float('inf')},
+                         {'propagation_constant_accuracy': True}, {'propagation_constant_accuracy': 0},
+                         {'propagation_constant_accuracy': 1}, {'match_3d_mesh': 'True'},
+                         {'propagation_constant_checks': 2},
+                         {'propagation_constant_accuracy': .0001, 'propagation_constant_checks': 2.5}):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                _fd_port_settings_history({'solver_kind': 'fd-tet', 'fd_port_settings': settings})
+        with self.assertRaisesRegex(ValueError, 'fd-tet'):
+            _fd_port_settings_history({'fd_port_settings': {'match_3d_mesh': True}})
+
+    def test_fd_port_cli_rejects_invalid_options_before_source_read(self):
+        from scripts.diagnose_cpw_port import main
+        from io import StringIO
+        for options in (['--fd-port-accuracy', 'nan', '--solver-kind', 'fd-tet'],
+                        ['--fd-port-accuracy', '.0001'], ['--match-port-3d']):
+            with self.subTest(options=options), patch('sys.argv', [
+                    'diagnose_cpw_port.py', '--job', 'missing-source-job.json',
+                    '--output', 'must-not-create-output', *options]), patch('sys.stderr', StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+                self.assertEqual(stopped.exception.code, 2)
+
     def test_recipe_cannot_be_opened_as_an_experiment(self):
         with self.assertRaisesRegex(ValueError, "天线配方"):
             load_config("configs/antennas/paper_2024_antenna1_wideband_monopole.json")
@@ -272,6 +640,12 @@ class TestDeclarativeAntennaRecipe(unittest.TestCase):
         apply_parameter_selection(config, selections)
         self.assertEqual(variable_names(config), ["Rx", "Ry", "g"])
         self.assertNotIn("g", config["antenna"]["fixed"])
+
+    def test_port_air_margin_is_a_fixed_numerical_setting(self):
+        config = load_config('configs/antenna1_paper.json')
+        self.assertEqual(parameter_catalog(config)['port_air_margin_factor']['role'], 'numerical')
+        with self.assertRaisesRegex(ValueError, '数值设置'):
+            apply_parameter_selection(config, {'port_air_margin_factor': {'selected': True, 'value': 4., 'bounds': [3., 5.]}})
 
 
 class TestModelApprovalGate(unittest.TestCase):
