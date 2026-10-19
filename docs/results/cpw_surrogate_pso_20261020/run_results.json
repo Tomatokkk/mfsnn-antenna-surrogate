@@ -1,0 +1,97 @@
+[
+  {
+    "seed": 42,
+    "predicted_worst_s11_db": -11.733153967682245,
+    "parameters": {
+      "Rx": 10.964551266145026,
+      "Ry": 15.10829731938712,
+      "Gx": 10.735639726935469,
+      "Gy": 6.000003660138413,
+      "H1": 7.933383689734272,
+      "w1": 2.6762705650343737,
+      "w0": 1.4800064592315632,
+      "g": 0.15000122953056808
+    },
+    "output": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033145",
+    "seconds": 2.906920999987051,
+    "evaluations": 8640,
+    "design_curves_predicted": 3425,
+    "invalid_geometry_candidates": 5216
+  },
+  {
+    "seed": 17,
+    "predicted_worst_s11_db": -11.753910708354098,
+    "parameters": {
+      "Rx": 10.9930033944184,
+      "Ry": 15.106501237065032,
+      "Gx": 10.781750843959992,
+      "Gy": 6.000000587025729,
+      "H1": 7.921457682725692,
+      "w1": 2.6911786650270946,
+      "w0": 1.4827745322190937,
+      "g": 0.15000007415165933
+    },
+    "output": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033148",
+    "seconds": 3.0288034999975935,
+    "evaluations": 8640,
+    "design_curves_predicted": 3730,
+    "invalid_geometry_candidates": 4911
+  },
+  {
+    "seed": 2026,
+    "predicted_worst_s11_db": -11.547762894714285,
+    "parameters": {
+      "Rx": 14.26932071853362,
+      "Ry": 12.342613152765765,
+      "Gx": 10.690412097218983,
+      "Gy": 10.999954969792965,
+      "H1": 8.46481731510541,
+      "w1": 3.7024456022932766,
+      "w0": 1.5507781470317317,
+      "g": 0.1500006999583982
+    },
+    "output": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033151",
+    "seconds": 2.641982100030873,
+    "evaluations": 8640,
+    "design_curves_predicted": 3041,
+    "invalid_geometry_candidates": 5600
+  },
+  {
+    "seed": 7,
+    "predicted_worst_s11_db": -12.37470718768541,
+    "parameters": {
+      "Rx": 14.351473117340616,
+      "Ry": 5.6089918982138425,
+      "Gx": 10.999999180509999,
+      "Gy": 10.99999933652687,
+      "H1": 8.446450918644937,
+      "w1": 3.2846161031537604,
+      "w0": 1.7042089125344286,
+      "g": 0.16765802612592434
+    },
+    "output": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033154",
+    "seconds": 2.8985833000042476,
+    "evaluations": 8640,
+    "design_curves_predicted": 3307,
+    "invalid_geometry_candidates": 5334
+  },
+  {
+    "seed": 103,
+    "predicted_worst_s11_db": -12.383563037170918,
+    "parameters": {
+      "Rx": 14.592912508681549,
+      "Ry": 6.329812953050981,
+      "Gx": 10.999999519648323,
+      "Gy": 10.999998771042737,
+      "H1": 8.411340131811697,
+      "w1": 3.2386610709609274,
+      "w0": 1.7000628788717196,
+      "g": 0.19235664207354122
+    },
+    "output": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033157",
+    "seconds": 2.998963999969419,
+    "evaluations": 8640,
+    "design_curves_predicted": 3529,
+    "invalid_geometry_candidates": 5112
+  }
+]
