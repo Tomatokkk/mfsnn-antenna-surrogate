@@ -1,0 +1,2 @@
+# Preserve exported evidence bytes, including original CRLF and log spacing.
+docs/results/cpw_candidate_hf_20261020/* -text -whitespace

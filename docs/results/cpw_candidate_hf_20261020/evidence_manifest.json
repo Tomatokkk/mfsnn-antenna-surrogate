@@ -1,0 +1,24 @@
+{
+  "source_root": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020",
+  "project": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\model.cst",
+  "project_sha256": "61e2965de9f2fcbb9e221438bf0a3bf27e91ecad907eb2bf0933e59f401ef44d",
+  "retained_associated_results_directory": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\model",
+  "files_sha256": {
+    "candidate.json": "4a186ac3fc7f44031de02e2fac1659612d38832a2eccd2ffc48053c69a39d131",
+    "comparison.csv": "65611bb1251466edf4307fe0eac0adbd3235037707f4531c4d4991560cd66471",
+    "comparison.png": "191bb307f25596c330edc627ade89ad01ed8d841e11234bd9fcde30398583957",
+    "job.json": "e6a055b625fb1b5f334d46979685d3bc67cc0a16105f01b2699d8ee36e26e47f",
+    "launch_spec.json": "9f3b77831a32689524ed899283cd262186e37be16f4945a5ead7da493b9bfeba",
+    "Model.log": "f14da781eb417b7afa85312e00bcfe1a77e97fbf10aeb03ba3b73371bcf0d161",
+    "native_s11_50ohm.csv": "d7d45a6a52ce804be896c9d620ea8b4e9814e3a73a74b949eaf04f7626158d60",
+    "output.txt": "71a0388671feece812f83f6281bf3143dd29e81657409944a585cb38885bf77c",
+    "s11.csv": "40fc7ff4510b6a76e2c1305075e6f29d1081d5ea901797f1723d939132615c01",
+    "s11.s1p": "748477e6c74a487c2cd12fcec29957d14c0c7d16a8cce15331aa25f74ebfb607",
+    "sampling_report.json": "e25f1425cc3cc5871f8ccc91207439848f15f501d965c41e92688ac0f3124a0b",
+    "status.json": "2e5754ef68f444a188f68c8a7edf9e9f268bce2ea20e4222dc017dcfd5c3aedd",
+    "verification_result.json": "c3ed96660a7c0235cddc6b2e9c2dbca8ea7d38f23e56befcb2ec8544062640f7"
+  },
+  "full_cst_project_kept_locally": true,
+  "target_reached": false,
+  "mesh_convergence_proven": false
+}

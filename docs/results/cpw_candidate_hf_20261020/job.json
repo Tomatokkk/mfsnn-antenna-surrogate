@@ -1,0 +1,561 @@
+{
+  "schema_version": 2,
+  "task_id": "prediction_hf_4fc65d958fbf4c41",
+  "design_id": "pso_candidate_4fc65d95",
+  "fidelity": "hf",
+  "split": "posterior_pso_validation",
+  "design": {
+    "Rx": 14.592912508681549,
+    "Ry": 6.329812953050981,
+    "Gx": 10.999999519648323,
+    "Gy": 10.999998771042737,
+    "H1": 8.411340131811697,
+    "w1": 3.2386610709609274,
+    "w0": 1.7000628788717196,
+    "g": 0.19235664207354122
+  },
+  "antenna": {
+    "schema_version": 2,
+    "name": "paper_2024_antenna1_wideband_monopole",
+    "physics_revision": 2,
+    "type": "declarative_planar",
+    "source": {
+      "title": "Efficient Antenna Modeling and Optimization Using Multifidelity Stacked Neural Network",
+      "section": "III-A. Wideband Monopole Antenna",
+      "figure": "Fig. 2",
+      "assumptions": [
+        "Existing engineering convention retained: Rx/Ry are semiaxes. MFSNN Fig.2 arrows span full axes; strict reconstruction of the author CAD is unproven.",
+        "Existing shared g controls feed-side and radiator-ground clearance. This shared-gap assumption is not established by MFSNN text.",
+        "Current metal is PEC with finite geometric thickness, not a verified copper or ITO material model. Dielectric loss tangent is an explicit engineering assumption.",
+        "port_air_margin_factor is a fixed legacy numerical value, excluded from physical design variables. New port and mesh settings must pass a separately recorded numerical protocol."
+      ]
+    },
+    "parameters": {
+      "Rx": {
+        "value": 9.188654655978088,
+        "bounds": [
+          5.0,
+          15.5
+        ],
+        "unit": "mm",
+        "description": "horizontal semi-axis of the elliptical radiator",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "Ry": {
+        "value": 8.571522473918236,
+        "bounds": [
+          5.0,
+          15.5
+        ],
+        "unit": "mm",
+        "description": "vertical semi-axis of the elliptical radiator",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "Gx": {
+        "value": 10.979918554518765,
+        "bounds": [
+          6.0,
+          11.0
+        ],
+        "unit": "mm",
+        "description": "width of each CPW ground section",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "Gy": {
+        "value": 6.185482524698196,
+        "bounds": [
+          6.0,
+          11.0
+        ],
+        "unit": "mm",
+        "description": "height of the straight CPW ground section",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "epsilon_r": {
+        "value": 4.2,
+        "unit": "",
+        "description": "substrate relative permittivity",
+        "source": "paper",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          3.36,
+          5.04
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "substrate_thickness": {
+        "value": 1.6,
+        "unit": "mm",
+        "description": "substrate thickness h",
+        "source": "paper",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          1.28,
+          1.92
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "H1": {
+        "value": 5.978434974400978,
+        "unit": "mm",
+        "description": "ground chamfer height",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "bounds": [
+          5.5,
+          8.5
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "w1": {
+        "value": 2.990300056760463,
+        "unit": "mm",
+        "description": "ground chamfer horizontal projection",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "bounds": [
+          2.0,
+          4.0
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "w0": {
+        "value": 1.4667305265581982,
+        "unit": "mm",
+        "description": "50-ohm CPW center-strip width",
+        "source": "paper",
+        "selected": true,
+        "tunable": true,
+        "bounds": [
+          1.2,
+          2.0
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "board_width": {
+        "value": 31.0,
+        "unit": "mm",
+        "description": "substrate width W",
+        "source": "paper",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          24.8,
+          37.2
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "board_length": {
+        "value": 44.3,
+        "unit": "mm",
+        "description": "substrate length L",
+        "source": "paper",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          35.44,
+          53.16
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "g": {
+        "value": 0.2989666187582779,
+        "unit": "mm",
+        "description": "CPW and radiator-to-ground clearance",
+        "source": "engineering_assumption",
+        "selected": true,
+        "tunable": true,
+        "bounds": [
+          0.15,
+          0.55
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "loss_tangent": {
+        "value": 0.02,
+        "unit": "",
+        "description": "substrate dielectric loss tangent",
+        "source": "engineering_assumption",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          0.016,
+          0.024
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "metal_thickness": {
+        "value": 0.035,
+        "unit": "mm",
+        "description": "top-metal thickness",
+        "source": "engineering_assumption",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          0.028,
+          0.042
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "connection_overlap": {
+        "value": 0.15,
+        "unit": "mm",
+        "description": "feed-to-ellipse overlap used to guarantee a single conductor",
+        "source": "implementation_assumption",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          0.12,
+          0.18
+        ],
+        "design_variable_allowed": true,
+        "role": "physical"
+      },
+      "port_air_margin_factor": {
+        "value": 4.0,
+        "unit": "",
+        "description": "waveguide-port air margin measured in substrate thicknesses",
+        "source": "implementation_assumption",
+        "selected": false,
+        "tunable": true,
+        "bounds": [
+          3.2,
+          4.8
+        ],
+        "design_variable_allowed": false,
+        "role": "numerical"
+      }
+    },
+    "variables": {
+      "Rx": {
+        "bounds": [
+          5.0,
+          15.5
+        ],
+        "unit": "mm",
+        "description": "horizontal semi-axis of the elliptical radiator"
+      },
+      "Ry": {
+        "bounds": [
+          5.0,
+          15.5
+        ],
+        "unit": "mm",
+        "description": "vertical semi-axis of the elliptical radiator"
+      },
+      "Gx": {
+        "bounds": [
+          6.0,
+          11.0
+        ],
+        "unit": "mm",
+        "description": "width of each CPW ground section"
+      },
+      "Gy": {
+        "bounds": [
+          6.0,
+          11.0
+        ],
+        "unit": "mm",
+        "description": "height of the straight CPW ground section"
+      },
+      "H1": {
+        "bounds": [
+          5.5,
+          8.5
+        ],
+        "unit": "mm",
+        "description": "ground chamfer height"
+      },
+      "w1": {
+        "bounds": [
+          2.0,
+          4.0
+        ],
+        "unit": "mm",
+        "description": "ground chamfer horizontal projection"
+      },
+      "w0": {
+        "bounds": [
+          1.2,
+          2.0
+        ],
+        "unit": "mm",
+        "description": "50-ohm CPW center-strip width"
+      },
+      "g": {
+        "bounds": [
+          0.15,
+          0.55
+        ],
+        "unit": "mm",
+        "description": "CPW and radiator-to-ground clearance"
+      }
+    },
+    "fixed": {
+      "epsilon_r": 4.2,
+      "substrate_thickness": 1.6,
+      "board_width": 31.0,
+      "board_length": 44.3,
+      "loss_tangent": 0.02,
+      "metal_thickness": 0.035,
+      "connection_overlap": 0.15,
+      "port_air_margin_factor": 4.0
+    },
+    "geometry": {
+      "schema_version": 2,
+      "units": "mm",
+      "description": "Fig. 2 wideband CPW-fed elliptical monopole with chamfered ground",
+      "materials": [
+        {
+          "name": "MFSNN_Substrate",
+          "kind": "dielectric",
+          "epsilon_r": "epsilon_r",
+          "loss_tangent": "loss_tangent"
+        }
+      ],
+      "operations": [
+        {
+          "op": "brick",
+          "name": "substrate",
+          "component": "antenna",
+          "material": "MFSNN_Substrate",
+          "x": [
+            "-board_width/2",
+            "board_width/2"
+          ],
+          "y": [
+            0,
+            "board_length"
+          ],
+          "z": [
+            0,
+            "substrate_thickness"
+          ]
+        },
+        {
+          "op": "polygon",
+          "name": "left_ground",
+          "component": "antenna",
+          "material": "PEC",
+          "points": [
+            [
+              "-(w0/2+g+Gx)",
+              0
+            ],
+            [
+              "-(w0/2+g)",
+              0
+            ],
+            [
+              "-(w0/2+g)",
+              "Gy+H1"
+            ],
+            [
+              "-(w0/2+g+Gx-w1)",
+              "Gy+H1"
+            ],
+            [
+              "-(w0/2+g+Gx)",
+              "Gy"
+            ]
+          ],
+          "z": [
+            "substrate_thickness",
+            "substrate_thickness+metal_thickness"
+          ]
+        },
+        {
+          "op": "polygon",
+          "name": "right_ground",
+          "component": "antenna",
+          "material": "PEC",
+          "points": [
+            [
+              "w0/2+g",
+              0
+            ],
+            [
+              "w0/2+g+Gx",
+              0
+            ],
+            [
+              "w0/2+g+Gx",
+              "Gy"
+            ],
+            [
+              "w0/2+g+Gx-w1",
+              "Gy+H1"
+            ],
+            [
+              "w0/2+g",
+              "Gy+H1"
+            ]
+          ],
+          "z": [
+            "substrate_thickness",
+            "substrate_thickness+metal_thickness"
+          ]
+        },
+        {
+          "op": "brick",
+          "name": "feed_strip",
+          "component": "antenna",
+          "material": "PEC",
+          "x": [
+            "-w0/2",
+            "w0/2"
+          ],
+          "y": [
+            0,
+            "Gy+H1+g+connection_overlap"
+          ],
+          "z": [
+            "substrate_thickness",
+            "substrate_thickness+metal_thickness"
+          ]
+        },
+        {
+          "op": "ellipse",
+          "name": "radiator",
+          "component": "antenna",
+          "material": "PEC",
+          "center": [
+            0,
+            "Gy+H1+g+Ry"
+          ],
+          "diameter_x": "2*Rx",
+          "diameter_y": "2*Ry",
+          "segments": 96,
+          "z": [
+            "substrate_thickness",
+            "substrate_thickness+metal_thickness"
+          ]
+        },
+        {
+          "op": "add",
+          "target": "antenna:feed_strip",
+          "tool": "antenna:radiator"
+        }
+      ],
+      "boundaries": {
+        "xmin": "open",
+        "xmax": "open",
+        "ymin": "open",
+        "ymax": "open",
+        "zmin": "open",
+        "zmax": "open",
+        "x_symmetry": "magnetic"
+      },
+      "ports": [
+        {
+          "kind": "waveguide",
+          "number": 1,
+          "orientation": "ymin",
+          "modes": 1,
+          "x": [
+            "-2*(w0+2*g)",
+            "2*(w0+2*g)"
+          ],
+          "y": [
+            0,
+            0
+          ],
+          "z": [
+            "substrate_thickness-1.5*(w0+2*g)",
+            "substrate_thickness+metal_thickness+1.5*(w0+2*g)"
+          ],
+          "on_boundary": true
+        }
+      ],
+      "background": {
+        "calculation_box": {
+          "x": [
+            "-board_width/2-24.177",
+            "board_width/2+24.177"
+          ],
+          "y": [
+            0,
+            "board_length+24.177"
+          ],
+          "z": [
+            -24.177,
+            "substrate_thickness+metal_thickness+24.177"
+          ]
+        }
+      }
+    },
+    "numerical_protocol": "candidate_fixed_physical_airbox_24p177mm",
+    "recipe": "D:\\KJJproject\\ann_cpw_fixed8_s11_20261019\\configs\\antennas\\fixed8_s11.json"
+  },
+  "frequency": {
+    "start_ghz": 3.1,
+    "stop_ghz": 10.6,
+    "export_points": 201,
+    "training_points": 50
+  },
+  "mesh": {
+    "lines_per_wavelength": 25,
+    "minimum_step_number": 20,
+    "ratio_limit": 10,
+    "steady_state_db": -40,
+    "mesh_adaptation": true,
+    "lossy_material": true,
+    "solver_kind": "fd-tet",
+    "calculate_power_loss": false,
+    "adaptation_settings": {
+      "max_passes": 16,
+      "min_passes": 4,
+      "max_delta_s": 0.0005,
+      "band_ghz": [
+        3.1,
+        10.6
+      ],
+      "broadband_check": false
+    },
+    "fd_port_settings": {
+      "propagation_constant_accuracy": 0.0001,
+      "propagation_constant_checks": 2,
+      "match_3d_mesh": true
+    },
+    "sampling_validation": {
+      "mode": "single_broadband_sweep",
+      "band_ghz": [
+        3.1,
+        10.6
+      ],
+      "max_abs_s11": 1.02
+    }
+  },
+  "output_dir": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41"
+}

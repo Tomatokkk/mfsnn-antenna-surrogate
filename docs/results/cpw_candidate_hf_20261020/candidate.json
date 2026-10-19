@@ -1,0 +1,153 @@
+{
+  "parameters": {
+    "Rx": 14.592912508681549,
+    "Ry": 6.329812953050981,
+    "Gx": 10.999999519648323,
+    "Gy": 10.999998771042737,
+    "H1": 8.411340131811697,
+    "w1": 3.2386610709609274,
+    "w0": 1.7000628788717196,
+    "g": 0.19235664207354122
+  },
+  "search_worst_s11_db": -12.383563037170918,
+  "dense_worst_s11_db": -12.375330157702859,
+  "dense_worst_frequency_ghz": 5.6274999999999995,
+  "source_run": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_pso_20261020\\experiment\\results\\optimization\\20261020_033157",
+  "source_rank": 1,
+  "complete_parameters": {
+    "epsilon_r": 4.2,
+    "substrate_thickness": 1.6,
+    "board_width": 31.0,
+    "board_length": 44.3,
+    "loss_tangent": 0.02,
+    "metal_thickness": 0.035,
+    "connection_overlap": 0.15,
+    "port_air_margin_factor": 4.0,
+    "Rx": 14.592912508681549,
+    "Ry": 6.329812953050981,
+    "Gx": 10.999999519648323,
+    "Gy": 10.999998771042737,
+    "H1": 8.411340131811697,
+    "w1": 3.2386610709609274,
+    "w0": 1.7000628788717196,
+    "g": 0.19235664207354122
+  },
+  "physical_parameters": {
+    "epsilon_r": 4.2,
+    "substrate_thickness": 1.6,
+    "board_width": 31.0,
+    "board_length": 44.3,
+    "loss_tangent": 0.02,
+    "metal_thickness": 0.035,
+    "connection_overlap": 0.15,
+    "Rx": 14.592912508681549,
+    "Ry": 6.329812953050981,
+    "Gx": 10.999999519648323,
+    "Gy": 10.999998771042737,
+    "H1": 8.411340131811697,
+    "w1": 3.2386610709609274,
+    "w0": 1.7000628788717196,
+    "g": 0.19235664207354122
+  },
+  "numerical_settings": {
+    "port_air_margin_factor": 4.0,
+    "fidelity": {
+      "lf": {
+        "lines_per_wavelength": 14,
+        "minimum_step_number": 12,
+        "ratio_limit": 15,
+        "steady_state_db": -30,
+        "mesh_adaptation": false,
+        "lossy_material": true,
+        "solver_kind": "fd-tet",
+        "calculate_power_loss": false,
+        "fd_port_settings": {
+          "propagation_constant_accuracy": 0.0001,
+          "propagation_constant_checks": 2,
+          "match_3d_mesh": true
+        },
+        "fd_tet_mesh": {
+          "steps_per_box_near": 10.0,
+          "steps_per_box_far": 1.0
+        }
+      },
+      "hf": {
+        "lines_per_wavelength": 25,
+        "minimum_step_number": 20,
+        "ratio_limit": 10,
+        "steady_state_db": -40,
+        "mesh_adaptation": true,
+        "lossy_material": true,
+        "solver_kind": "fd-tet",
+        "calculate_power_loss": false,
+        "adaptation_settings": {
+          "max_passes": 16,
+          "min_passes": 4,
+          "max_delta_s": 0.0005,
+          "band_ghz": [
+            3.1,
+            10.6
+          ],
+          "broadband_check": false
+        },
+        "fd_port_settings": {
+          "propagation_constant_accuracy": 0.0001,
+          "propagation_constant_checks": 2,
+          "match_3d_mesh": true
+        },
+        "sampling_validation": {
+          "mode": "single_broadband_sweep",
+          "band_ghz": [
+            3.1,
+            10.6
+          ],
+          "max_abs_s11": 1.02
+        }
+      }
+    }
+  },
+  "qualification": {
+    "user_authorized_unvalidated_surrogate_search": true,
+    "independent_test_performed": false,
+    "independent_accuracy_certified": false,
+    "surrogate_validation_override_used": true,
+    "new_cst_jobs": 0,
+    "real_hf_candidate_verified": false,
+    "global_optimum_proven": false
+  },
+  "model_sha256": "c49bb34cbfae3e7a6fe8402213a85785df7cafc20034b9a99a217ac383ab3ebb",
+  "code_commit": "8c6c4da2cb8117c0f3d553c29c3f18f987d9a0c7",
+  "model_domain_id": "4b461f26f9c7644ed3ab6fa5c3cdf110b829dab468c3f123a54a57e23eaa3f2f",
+  "latent_coordinates": [
+    0.631085647931011,
+    0.753655070188656,
+    0.20286824547821108,
+    -0.20773485576803927,
+    0.40794138395303337
+  ],
+  "target_s11_db": -10.0,
+  "target_reached_by_surrogate": true,
+  "frequency_band_ghz": [
+    3.1,
+    10.6
+  ],
+  "search_frequency_points": 201,
+  "dense_frequency_points": 2001,
+  "seeds": [
+    42,
+    17,
+    2026,
+    7,
+    103
+  ],
+  "population_size": 48,
+  "iterations": 180,
+  "total_position_evaluations": 43200,
+  "total_seconds": 15.5870124999783,
+  "selection": "lowest dense-grid predicted worst S11 among distinct retained PSO candidates",
+  "limitations": [
+    "Finite surrogate search; no global-optimality or independent-accuracy proof.",
+    "Dense model inference is not CST or continuous-band validation.",
+    "Existing best HF curve, if shown, belongs to another geometry."
+  ]
+}

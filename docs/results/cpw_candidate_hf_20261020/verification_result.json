@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-10-20T03:49:27+08:00",
+  "scope": "one posterior CST candidate; same single-sweep protocol as training labels",
+  "task_id": "prediction_hf_4fc65d958fbf4c41",
+  "model_sha256": "c49bb34cbfae3e7a6fe8402213a85785df7cafc20034b9a99a217ac383ab3ebb",
+  "model_domain_id": "4b461f26f9c7644ed3ab6fa5c3cdf110b829dab468c3f123a54a57e23eaa3f2f",
+  "complete_parameters": {
+    "epsilon_r": 4.2,
+    "substrate_thickness": 1.6,
+    "board_width": 31.0,
+    "board_length": 44.3,
+    "loss_tangent": 0.02,
+    "metal_thickness": 0.035,
+    "connection_overlap": 0.15,
+    "port_air_margin_factor": 4.0,
+    "Rx": 14.592912508681549,
+    "Ry": 6.329812953050981,
+    "Gx": 10.999999519648323,
+    "Gy": 10.999998771042737,
+    "H1": 8.411340131811697,
+    "w1": 3.2386610709609274,
+    "w0": 1.7000628788717196,
+    "g": 0.19235664207354122
+  },
+  "target_s11_db": -10.0,
+  "band_ghz": [
+    3.1,
+    10.6
+  ],
+  "new_cst_jobs": 1,
+  "new_lf_jobs": 0,
+  "new_training_runs": 0,
+  "new_pso_runs": 0,
+  "comparison_grids": {
+    "exported_201": {
+      "frequency_points": 201,
+      "band_ghz": [
+        3.1,
+        10.6
+      ],
+      "real_worst_s11_db": -6.089139421371426,
+      "real_worst_frequency_ghz": 3.1,
+      "predicted_worst_s11_db": -12.383563037170918,
+      "predicted_worst_frequency_ghz": 3.775,
+      "predicted_minus_real_worst_s11_db": -6.2944236157994915,
+      "absolute_worst_s11_error_db": 6.2944236157994915,
+      "complex_rmse": 0.19390275820798783,
+      "s11_db_rmse": 5.813854110072479,
+      "maximum_pointwise_s11_db_error": 12.022339207948026,
+      "sampled_target_reached": false,
+      "real_matching_bands": {
+        "threshold_db": -10.0,
+        "sampled_intervals_ghz": [
+          [
+            5.2,
+            10.6
+          ]
+        ],
+        "linear_crossing_estimates_ghz": [
+          [
+            5.174190303023263,
+            10.6
+          ]
+        ],
+        "maximum_sampled_bandwidth_ghz": 5.3999999999999995,
+        "total_sampled_bandwidth_ghz": 5.3999999999999995,
+        "matched_sample_fraction": 0.7213930348258707,
+        "continuous_band_certified": false
+      },
+      "predicted_matching_bands": {
+        "threshold_db": -10.0,
+        "sampled_intervals_ghz": [
+          [
+            3.1,
+            10.6
+          ]
+        ],
+        "linear_crossing_estimates_ghz": [
+          [
+            3.1,
+            10.6
+          ]
+        ],
+        "maximum_sampled_bandwidth_ghz": 7.5,
+        "total_sampled_bandwidth_ghz": 7.5,
+        "matched_sample_fraction": 1.0,
+        "continuous_band_certified": false
+      }
+    },
+    "native_cst": {
+      "frequency_points": 201,
+      "band_ghz": [
+        3.1,
+        10.6
+      ],
+      "real_worst_s11_db": -6.089139420314683,
+      "real_worst_frequency_ghz": 3.1,
+      "predicted_worst_s11_db": -12.383563037170918,
+      "predicted_worst_frequency_ghz": 3.775,
+      "predicted_minus_real_worst_s11_db": -6.294423616856235,
+      "absolute_worst_s11_error_db": 6.294423616856235,
+      "complex_rmse": 0.19390275822314318,
+      "s11_db_rmse": 5.813854110521288,
+      "maximum_pointwise_s11_db_error": 12.02233919914381,
+      "sampled_target_reached": false,
+      "real_matching_bands": {
+        "threshold_db": -10.0,
+        "sampled_intervals_ghz": [
+          [
+            5.200000000000001,
+            10.6
+          ]
+        ],
+        "linear_crossing_estimates_ghz": [
+          [
+            5.174190304348356,
+            10.6
+          ]
+        ],
+        "maximum_sampled_bandwidth_ghz": 5.399999999999999,
+        "total_sampled_bandwidth_ghz": 5.399999999999999,
+        "matched_sample_fraction": 0.7213930348258707,
+        "continuous_band_certified": false
+      },
+      "predicted_matching_bands": {
+        "threshold_db": -10.0,
+        "sampled_intervals_ghz": [
+          [
+            3.1,
+            10.6
+          ]
+        ],
+        "linear_crossing_estimates_ghz": [
+          [
+            3.1,
+            10.6
+          ]
+        ],
+        "maximum_sampled_bandwidth_ghz": 7.5,
+        "total_sampled_bandwidth_ghz": 7.5,
+        "matched_sample_fraction": 1.0,
+        "continuous_band_certified": false
+      }
+    }
+  },
+  "conservative_observed_grid": "native_cst",
+  "conservative_observed_worst_s11_db": -6.089139420314683,
+  "conservative_observed_worst_frequency_ghz": 3.1,
+  "sampled_full_band_target_reached": false,
+  "dense_surrogate_worst_s11_db": -12.375330157702859,
+  "dense_surrogate_worst_frequency_ghz": 5.6274999999999995,
+  "dense_prediction_replay_abs_delta_db": 0.0,
+  "dense_prediction_minus_observed_worst_s11_db": -6.286190737388176,
+  "integrity": {
+    "complete_parameters_match": true,
+    "same_geometry_and_hf_protocol": true,
+    "model_and_job_sha256_match": true,
+    "frozen_simulation_source_unchanged": true,
+    "csv_touchstone_max_frequency_delta_ghz": 0.0,
+    "csv_touchstone_max_complex_delta": 0.0,
+    "native_and_export_reference_ohm": 50
+  },
+  "sampling_validation": {
+    "project": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\model.cst",
+    "mode": "single_broadband_sweep",
+    "band_ghz": [
+      3.1,
+      10.6
+    ],
+    "approved": true,
+    "checks": {
+      "finite_increasing_native_curve": true,
+      "complete_validation_band": true,
+      "native_reference_50_ohm": true,
+      "passivity_with_declared_tolerance": true,
+      "no_missing_or_undefined_mode_warning": true,
+      "exactly_one_completed_broadband_sweep": true,
+      "exactly_one_converged_frequency_interpolation": true
+    },
+    "reference_ohm": 50,
+    "native_reference_min_ohm": 50.0,
+    "native_reference_max_ohm": 50.0,
+    "native_frequency_points": 201,
+    "max_abs_s11": 0.49607007454135243,
+    "max_abs_s11_limit": 1.02,
+    "broadband_sweep_count": 1,
+    "broadband_interpolation_success_count": 1,
+    "mesh_cells": 124134,
+    "initial_adaptation": {
+      "requested_settings": {
+        "max_passes": 16,
+        "min_passes": 4,
+        "max_delta_s": 0.0005,
+        "band_ghz": [
+          3.1,
+          10.6
+        ],
+        "broadband_check": false
+      },
+      "pass_count": 16,
+      "delta_s": [
+        0.24748,
+        0.0712519,
+        0.0768761,
+        0.0334977,
+        0.00903691,
+        0.00850964,
+        0.00352925,
+        0.000719554,
+        0.00130229,
+        0.00168651,
+        0.000991998,
+        0.000311344,
+        0.00054625,
+        0.000537887,
+        0.00077986
+      ],
+      "maximum_passes_reached": true,
+      "inner_delta_criterion_met": false
+    },
+    "mesh_convergence_proven": false,
+    "strict_error_bound_proven": false,
+    "continuous_band_certified": false,
+    "final_hf_target_certified": false,
+    "scope": "training_sampling_label_only_not_final_converged_hf"
+  },
+  "mesh_convergence_proven": false,
+  "continuous_band_certified": false,
+  "final_hf_target_certified": false,
+  "global_optimum_proven": false,
+  "independent_accuracy_certified": false,
+  "training_dataset_imported": false,
+  "old_experiments_modified": false,
+  "solver_seconds": 552.2733034,
+  "elapsed_seconds": 564.6187787055969,
+  "paths": {
+    "launch_spec": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\launch_spec.json",
+    "job": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\job.json",
+    "status": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\status.json",
+    "cst_project": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\model.cst",
+    "exported_csv": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\s11.csv",
+    "touchstone": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\s11.s1p",
+    "native_csv": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\single_sweep_sampling_evidence\\native_s11_50ohm.csv",
+    "sampling_evidence": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\single_sweep_sampling_evidence\\report.json",
+    "comparison_csv": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\comparison.csv",
+    "comparison_png": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\comparison.png"
+  },
+  "sha256": {
+    "exported_csv": "40fc7ff4510b6a76e2c1305075e6f29d1081d5ea901797f1723d939132615c01",
+    "touchstone": "748477e6c74a487c2cd12fcec29957d14c0c7d16a8cce15331aa25f74ebfb607",
+    "native_csv": "d7d45a6a52ce804be896c9d620ea8b4e9814e3a73a74b949eaf04f7626158d60",
+    "sampling_evidence": "e25f1425cc3cc5871f8ccc91207439848f15f501d965c41e92688ac0f3124a0b"
+  },
+  "limitations": [
+    "Single-sweep CST validates this same candidate at the training-label protocol.",
+    "No full-band mesh refinement comparison or port-size stability comparison was run.",
+    "Matching bands are sampled intervals; interpolated crossings are approximate.",
+    "This one optimizer-selected posterior candidate is not an unbiased accuracy test.",
+    "A finite PSO result is not a proven global optimum."
+  ]
+}

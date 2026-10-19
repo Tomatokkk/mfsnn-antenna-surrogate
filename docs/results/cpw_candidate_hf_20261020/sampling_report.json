@@ -1,0 +1,64 @@
+{
+  "project": "C:\\Users\\Administrator\\Documents\\ChatGPT\\ann\\artifacts\\cpw_fixed8_candidate_hf_20261020\\experiment\\cst\\jobs\\prediction_hf_4fc65d958fbf4c41\\model.cst",
+  "mode": "single_broadband_sweep",
+  "band_ghz": [
+    3.1,
+    10.6
+  ],
+  "approved": true,
+  "checks": {
+    "finite_increasing_native_curve": true,
+    "complete_validation_band": true,
+    "native_reference_50_ohm": true,
+    "passivity_with_declared_tolerance": true,
+    "no_missing_or_undefined_mode_warning": true,
+    "exactly_one_completed_broadband_sweep": true,
+    "exactly_one_converged_frequency_interpolation": true
+  },
+  "reference_ohm": 50,
+  "native_reference_min_ohm": 50.0,
+  "native_reference_max_ohm": 50.0,
+  "native_frequency_points": 201,
+  "max_abs_s11": 0.49607007454135243,
+  "max_abs_s11_limit": 1.02,
+  "broadband_sweep_count": 1,
+  "broadband_interpolation_success_count": 1,
+  "mesh_cells": 124134,
+  "initial_adaptation": {
+    "requested_settings": {
+      "max_passes": 16,
+      "min_passes": 4,
+      "max_delta_s": 0.0005,
+      "band_ghz": [
+        3.1,
+        10.6
+      ],
+      "broadband_check": false
+    },
+    "pass_count": 16,
+    "delta_s": [
+      0.24748,
+      0.0712519,
+      0.0768761,
+      0.0334977,
+      0.00903691,
+      0.00850964,
+      0.00352925,
+      0.000719554,
+      0.00130229,
+      0.00168651,
+      0.000991998,
+      0.000311344,
+      0.00054625,
+      0.000537887,
+      0.00077986
+    ],
+    "maximum_passes_reached": true,
+    "inner_delta_criterion_met": false
+  },
+  "mesh_convergence_proven": false,
+  "strict_error_bound_proven": false,
+  "continuous_band_certified": false,
+  "final_hf_target_certified": false,
+  "scope": "training_sampling_label_only_not_final_converged_hf"
+}
