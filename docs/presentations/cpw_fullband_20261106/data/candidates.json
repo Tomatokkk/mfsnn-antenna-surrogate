@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "target_band_ghz": [
+    3.1,
+    10.6
+  ],
+  "native_frequency_points": 201,
+  "acceptance": "max(all 201 native S11 dB values) < -10 dB",
+  "CST_profile": {
+    "solver": "fd-tet",
+    "max_delta_s": 0.005,
+    "min_passes": 4,
+    "max_passes": 16
+  },
+  "original_reference": {
+    "sample_id": "fgsa_0025",
+    "CST_worst_db": -10.12616118904279
+  },
+  "best_added_training": {
+    "sample_id": "local_train_05",
+    "CST_worst_db": -10.243839176321504
+  },
+  "candidates": [
+    {
+      "sample_id": "local_optimized_01",
+      "task_id": "83e3ef42e7563251",
+      "parameters": {
+        "Rx": 7.338134515111484,
+        "Ry": 9.990606361664637,
+        "Gx": 10.999999999896577,
+        "Gy": 9.295969283166324,
+        "H1": 8.445071371240019,
+        "w1": 3.5419213775762866,
+        "w0": 1.7539144911088698,
+        "g": 0.2421550871312482
+      },
+      "latent": [
+        -1.5556157183609085,
+        -0.1353831263981625,
+        3.925401145112799
+      ],
+      "CST_worst_db": -10.557180480153892,
+      "predicted_worst_db": -10.71842299599243,
+      "worst_frequency_ghz": 5.4625,
+      "full_db_RMSE": 1.1916309681245378,
+      "max_point_error_db": 2.722566671032702,
+      "sampled_fullband_target_pass": true,
+      "elapsed_seconds": 210.0263078212738,
+      "mesh_cells": 59314,
+      "parameter_units": "mm",
+      "touchstone_file": "data/candidate_01.s1p",
+      "touchstone_sha256": "35e9115b9d4047c29ec77a578b9567bc9b42d577928fc9265c659f3dc7ceba8d",
+      "original_CST_CSV_sha256": "c748afacd7f321be439751729d87594f6af2aca87192501971abd15929f718d9"
+    },
+    {
+      "sample_id": "local_optimized_02",
+      "task_id": "40241dc953322c6f",
+      "parameters": {
+        "Rx": 7.371511951425151,
+        "Ry": 10.015698652557456,
+        "Gx": 10.997980269879845,
+        "Gy": 9.266059236370989,
+        "H1": 8.422083800250423,
+        "w1": 3.586581736618277,
+        "w0": 1.7570933830407565,
+        "g": 0.24816236871824826
+      },
+      "latent": [
+        -1.4853110460617267,
+        -0.12093385499524048,
+        3.9176547259185557
+      ],
+      "CST_worst_db": -10.54210154440204,
+      "predicted_worst_db": -10.710171965913549,
+      "worst_frequency_ghz": 5.425,
+      "full_db_RMSE": 1.0912894133046547,
+      "max_point_error_db": 3.431866741319702,
+      "sampled_fullband_target_pass": true,
+      "elapsed_seconds": 304.07369089126587,
+      "mesh_cells": 50250,
+      "parameter_units": "mm",
+      "touchstone_file": "data/candidate_02.s1p",
+      "touchstone_sha256": "84d4ff6ad7368af40340fa2c86257498c544ae87517056e71b7e01d4c4c5a3df",
+      "original_CST_CSV_sha256": "798a0dc50be95bd9e44985ccd518953461e5e6d4b40ae19aa2aca471ac72c18d"
+    }
+  ],
+  "improvement_vs_original_fgsa25_db": 0.4310192911111024,
+  "local136_independent_check": {
+    "scope": "Four predeclared new local geometries; local136 only",
+    "hyperparameters_or_domain_tuned_using_checks": false,
+    "designs": 4,
+    "full_db_RMSE": 1.3704873858432616,
+    "worst_design_RMSE_db": 1.7830952808877698,
+    "max_point_error_db": 13.842334676653124,
+    "minimax_score_RMSE_db": 0.15535897989424086,
+    "max_optimistic_score_underestimate_db": 0.24111446854859508
+  },
+  "final_model_training_designs": 140,
+  "optimization_verification_labels_in_model_training": false,
+  "global_optimum_proven": false,
+  "strict_full_band_mesh_convergence_certified": false,
+  "continuous_frequency_band_certified": false,
+  "unchanged_original_paper_CAD_reproduction": false
+}

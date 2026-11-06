@@ -1,0 +1,30 @@
+{
+  "CPW_surrogate_fullband_20261106.pptx": {
+    "bytes": 126028,
+    "sha256": "25243bfcaa1551c7158961af7823a630f256bf30305abc8851fa22b143b5ee4b"
+  },
+  "data/candidate_01.s1p": {
+    "bytes": 10453,
+    "sha256": "35e9115b9d4047c29ec77a578b9567bc9b42d577928fc9265c659f3dc7ceba8d"
+  },
+  "data/candidate_02.s1p": {
+    "bytes": 10453,
+    "sha256": "84d4ff6ad7368af40340fa2c86257498c544ae87517056e71b7e01d4c4c5a3df"
+  },
+  "data/candidates.json": {
+    "bytes": 3621,
+    "sha256": "792a08119c2144630d2e5ff317c5b290c34bc5732bc21af97380ca225e8adc8a"
+  },
+  "data/optimized_cst_curves.csv": {
+    "bytes": 35989,
+    "sha256": "54f210bfde8849266dd8c27b2f795e2b1a203ae25549a17d244e5b82ed91dae6"
+  },
+  "fullband_cst_comparison.png": {
+    "bytes": 246549,
+    "sha256": "b2516bc6c9c0c262cb209513e089b59178429580270f5aa7d1daed3e5fd95cef"
+  },
+  "README.md": {
+    "bytes": 3452,
+    "sha256": "c07737d4e9bb804bbe776c371c12504ab120da5bd7f3ffdc411091ef76f54762"
+  }
+}
